@@ -552,7 +552,7 @@ conda install pytest
 pytest data-prep/tests Workflow/Scripts/tests UI/tests
 ```
 
-In the bare environment 16 tests fail, because they call the IntaRNA, RNAcalibrate and libfaketime binaries. The UI tests are skipped unless `node` is on `PATH`. With the rule environments' binaries and `node` on `PATH`, all 487 pass.
+In the bare environment 16 tests fail, because they call the IntaRNA, RNAcalibrate and libfaketime binaries. The UI's component tests are skipped unless `node` is on `PATH`. With the rule environments' binaries and `node` on `PATH`, all 546 pass.
 
 With Docker, you can run the two Python suites against the image's own binaries. Build the test stage from a clone:
 

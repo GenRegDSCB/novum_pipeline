@@ -1,13 +1,5 @@
-"""Covers launcher.API's run-state machine — the sticky-until-acknowledged protocol the
-React overlay depends on.
-
-`app.jsx` polls `pipeline_status` about once a second and only leaves a terminal state when
-the user dismisses the overlay, which calls `acknowledge_pipeline`. That stickiness is what
-stops a fast run from finishing and resetting between two polls, so it is worth pinning:
-the states are produced entirely here, and the UI merely renders them.
-
-`launcher.py` imports pywebview at module scope, which the test env does not ship, so a stub
-stands in — nothing under test touches it.
+"""Covers launcher.API: the run states the overlay polls (a finished state stays until
+acknowledge_pipeline), path spelling, file dialogs and window close. pywebview is stubbed.
 """
 
 from __future__ import annotations
@@ -76,8 +68,7 @@ def test_exit_code_selects_terminal_state(api, code, expected):
 
 
 def test_cancel_marks_the_exit_cancelled_not_failed(api):
-    # SIGTERM makes snakemake exit non-zero, so without the `_cancelled` flag a user-driven
-    # stop would be indistinguishable from a genuine failure.
+    # SIGTERM exits non-zero; `_cancelled` keeps a user stop from reading as a failure.
     proc = _start(api)
     assert api.cancel_pipeline()["ok"] is True
     assert proc.signals, "cancel_pipeline should have signalled the process"
@@ -86,8 +77,7 @@ def test_cancel_marks_the_exit_cancelled_not_failed(api):
 
 
 def test_terminal_state_is_sticky_across_polls(api):
-    # The property the 1 Hz poll relies on: a finished run keeps reporting its outcome
-    # instead of falling back to idle.
+    # The 1 Hz poll relies on a finished run reporting its outcome, not idle.
     proc = _start(api)
     proc.finish(0)
     assert [api.pipeline_status()["state"] for _ in range(4)] == ["succeeded"] * 4
@@ -166,8 +156,7 @@ def test_failed_relaunch_does_not_resurrect_the_previous_run(api, launchable, mo
 
 
 def test_list_dir_paths_are_root_relative_posix(tmp_path, monkeypatch):
-    # The `path` written here goes straight into config.yaml, so it must stay relative to
-    # the repo root and POSIX-shaped whatever the platform.
+    # This path goes into config.yaml: repo-relative and POSIX on every platform.
     monkeypatch.setattr(launcher, "ROOT", tmp_path)
     directory = tmp_path / "Data" / "Raw" / "RNAs"
     directory.mkdir(parents=True)
@@ -183,3 +172,81 @@ def test_list_dir_paths_are_root_relative_posix(tmp_path, monkeypatch):
 
 def test_list_dir_of_a_missing_directory_is_empty(tmp_path):
     assert launcher._list_dir(tmp_path / "nope") == []
+
+
+#----- Native file dialogs: the path spelling that lands in config.yaml -----#
+
+def test_picked_paths_outside_the_repo_stay_absolute(tmp_path):
+    assert launcher._config_path(str(tmp_path / "q.fa"), folder=False) \
+        == (tmp_path / "q.fa").resolve().as_posix()
+
+
+def test_dialog_starts_at_the_nearest_existing_folder():
+    assert launcher._dialog_start("Data/Raw/RNAs/missing.fa") == launcher.ROOT / "Data" / "Raw" / "RNAs"
+    assert launcher._dialog_start("no/such/dir") == launcher.ROOT
+    assert launcher._dialog_start("") == launcher.ROOT
+
+
+class FakeWindow:
+    def __init__(self, picked):
+        self.picked, self.calls = picked, []
+
+    def create_file_dialog(self, dialog, directory=""):
+        self.calls.append((dialog, directory))
+        return self.picked
+
+
+@pytest.mark.parametrize("kind, picked, expected", [
+    ("folder", ("{root}/Data/Results",), {"ok": True, "path": "Data/Results/"}),
+    ("file", ("{root}/Config/config.yaml",), {"ok": True, "path": "Config/config.yaml"}),
+    ("file", None, {"ok": False}),
+])
+def test_pick_path_opens_the_right_dialog(api, monkeypatch, kind, picked, expected):
+    dialogs = types.SimpleNamespace(OPEN=10, FOLDER=20)
+    window = FakeWindow(picked and tuple(p.format(root=launcher.ROOT) for p in picked))
+    monkeypatch.setattr(launcher.webview, "FileDialog", dialogs, raising=False)
+    monkeypatch.setattr(launcher.webview, "windows", [window], raising=False)
+    assert api.pick_path(kind, "Data/Results/") == expected
+    assert window.calls == [(dialogs.FOLDER if kind == "folder" else dialogs.OPEN,
+                             str(launcher.ROOT / "Data" / "Results"))]
+
+
+def test_a_launch_error_is_returned_not_raised(api, launchable, monkeypatch):
+    # Raised, it froze the run screen: the page waits for an end state that never comes.
+    def denied(*_a, **_k):
+        raise PermissionError("Permission denied: '.pipeline.log'")
+
+    monkeypatch.setattr(launcher.subprocess, "Popen", denied)
+    res = api.run_pipeline({})
+    assert res["ok"] is False
+    assert "Permission denied" in res["error"]
+    assert api.pipeline_status() == {"state": "idle"}
+
+
+def test_preview_returns_the_text_save_would_write(api, tmp_path, monkeypatch):
+    p = tmp_path / "config.yaml"
+    p.write_text("threads: 1  # per job\n")
+    monkeypatch.setattr(launcher, "CONFIG_PATH", p)
+    assert api.preview_config({"threads": 4}) == {"ok": True, "text": "threads: 4  # per job\n"}
+
+
+class Hook(list):
+    """pywebview event stand-in: `+=` registers a handler."""
+
+    def __iadd__(self, handler):
+        self.append(handler)
+        return self
+
+
+def test_closing_the_window_cancels_a_live_run(monkeypatch):
+    # start() returns on window close; a run left live would hold Snakemake's lock.
+    procs = []
+
+    def create_window(*_a, js_api, **_k):
+        procs.append(_start(js_api))               # a run is live while the window is open
+        return types.SimpleNamespace(events=types.SimpleNamespace(resized=Hook()))
+
+    monkeypatch.setattr(launcher.webview, "create_window", create_window)
+    monkeypatch.setattr(launcher.webview, "start", lambda **_k: None)
+    launcher.main()
+    assert procs[0].signals == [launcher.signal.SIGTERM]

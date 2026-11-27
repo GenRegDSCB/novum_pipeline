@@ -1,13 +1,8 @@
-// Novum Pipeline — config <-> form-state bridge.
-//
-// `configToObject` is the sole writer of the config schema: api.save_config dumps
-// it, and yaml.js renders the preview from it. Both directions walk the same
-// window.CONFIG_BLOCKS / INTARNA_BLOCKS specs, so a key cannot be written without
-// being read back — the failure that once dropped `rnacalibrate.rng_seed` silently.
+// Novum Pipeline — config <-> form-state bridge. `configToObject` is the only writer of the
+// config; both directions walk CONFIG_BLOCKS / INTARNA_BLOCKS, so every written key is read back.
 
-//----- Nullable form field -> serialized value. Pair-shaped fields (`a`/`b`) emit "a,b";
-//      unset/forced/blank fields collapse to null. data.js's derived warnings route through
-//      it too, so they cannot contradict what Save writes -----//
+//----- Nullable field -> config value: a pair emits "a,b"; unset, forced or blank gives null.
+//      data.js's warnings use it too, so they agree with what Save writes -----//
 function resolveNullable(field, forced = false) {
   if (forced || !field.set) return null;
   if ("a" in field && "b" in field) {
@@ -18,9 +13,8 @@ function resolveNullable(field, forced = false) {
 }
 window.resolveNullable = resolveNullable;
 
-//----- One config block, emitted from its spec. `forced(key)` collapses a field to null
-//      whatever its toggle says (RNAhybrid's distribution, once calibration supplies it).
-//      "s" is a plain string whose blank is a meaningful null, not a missing value -----//
+//----- One config block from its spec. `forced(key)` nulls a field whatever its toggle says;
+//      a blank "s" string is written as null -----//
 function _block(state, spec, forced = () => false) {
   return Object.fromEntries(spec.map(([key, kind]) => [
     key,
@@ -45,11 +39,10 @@ window.configToObject = function configToObject(cfg) {
   const B = window.CONFIG_BLOCKS;
 
   obj.queries = {};
-  cfg.queries.forEach((q) => { obj.queries[(q.key || "").trim() || "unnamed_query"] = q.path || ""; });
+  cfg.queries.forEach((q) => { obj.queries[window.sampleKey(q) || "unnamed_query"] = q.path || ""; });
   obj.targets = {};
-  cfg.targets.forEach((t) => { obj.targets[(t.key || "").trim() || "unnamed_target"] = t.path || ""; });
+  cfg.targets.forEach((t) => { obj.targets[window.sampleKey(t) || "unnamed_target"] = t.path || ""; });
 
-  // The shared nullables ride at the top level, beside `threads`.
   obj.threads = cfg.threads;
   Object.assign(obj, _block(cfg, B.shared));
 
@@ -59,8 +52,7 @@ window.configToObject = function configToObject(cfg) {
   obj.rnahybrid = _block(cfg.rnahybrid, B.rnahybrid,
                          (key) => key === "distribution" && distForced);
 
-  // Helix values are written even while the form greys them out (model !== "B"), so
-  // toggling the model never destroys the user's tuning; the backend warns they are inert.
+  // Helix values are written even when greyed out (model != "B"), so switching model keeps them.
   const it = cfg.intarna;
   const BI = window.INTARNA_BLOCKS;
   obj.intarna = {
@@ -71,10 +63,7 @@ window.configToObject = function configToObject(cfg) {
     output:        _block(it.output,        BI.output),
   };
 
-  // `type` alone enables plots (Snakefile: `plots_enabled = plots_type is not None`);
-  // every other key is read only inside rule build_plots. The rest of the block is
-  // therefore inert under `type: null`, so always write it — disabling plots must not
-  // destroy the user's basesize/thresholds/locus lists.
+  // Only `type` switches plots on; the rest is inert under `type: null`, so it is always kept.
   const pl = cfg.plots;
   const isAll = pl.types.length > 0 && window.PLOT_TYPE_VALUES.every((t) => pl.types.includes(t));
   obj.plots = {
@@ -89,10 +78,7 @@ window.configToObject = function configToObject(cfg) {
   return obj;
 };
 
-//----- inverse: parsed config dict -> form state (start from INITIAL_CONFIG defaults) -----//
-
-//----- Inverse of resolveNullable. Dispatches on the DEFAULT's shape, not the raw value: a
-//      pair arrives from YAML as the string "2,7", which cannot tell you which it is -----//
+//----- Inverse of resolveNullable. The default's shape tells a pair apart: YAML gives "2,7" -----//
 function _toNullable(v, dflt) {
   if (v === null || v === undefined) return { ...dflt, set: false };
   if (!("a" in dflt && "b" in dflt)) return { set: true, value: v };
@@ -107,9 +93,8 @@ function _variantStr(v, dflt) {
   return typeof v === "string" ? v : dflt;
 }
 
-//----- Reads one block back into form state, in place. "c" is a constant the form never
-//      edits, so it is deliberately not hydrated. "s" keys on PRESENCE, not on null: an
-//      explicit null blanks the field, where an absent key keeps the default -----//
+//----- Reads one block into form state, in place. "c" is a constant and never read; an "s"
+//      key set to null blanks the field, an absent one keeps the default -----//
 function _hydrateBlock(rawBlock, state, spec) {
   if (!rawBlock) return;
   spec.forEach(([key, kind]) => {
@@ -140,12 +125,14 @@ window.hydrateConfig = function hydrateConfig(raw) {
         ({ id: window.mintId(side[0]), key, path: path || "" }));
     }
   });
+  // The legacy `query:` runs against every target; spelled out per target, Save writes `queries:`.
+  if (raw.queries == null && typeof raw.query === "string") {
+    cfg.queries = cfg.targets.map((t) => ({ id: window.mintId("q"), key: t.key, path: raw.query }));
+  }
 
   if (typeof raw.threads === "number") cfg.threads = raw.threads;
   _hydrateBlock(raw, cfg, B.shared);
-  // configToObject rebuilds the file from form state, so opening and saving an old config
-  // migrates it. Flag the removed key so the substitution is visible, not merely correct.
-  // UI-only: configToObject builds its output explicitly, so this never reaches the YAML.
+  // UI-only: Save drops the removed key, and the form says so.
   cfg.hadMaxTotalEnergy = raw.max_total_energy !== undefined;
 
   _hydrateBlock(raw.rnacalibrate, cfg.rnacalibrate, B.rnacalibrate);
@@ -163,7 +150,7 @@ window.hydrateConfig = function hydrateConfig(raw) {
 
   if (raw.plots) {
     const rp = raw.plots;
-    // Read the surrounding settings whether or not `type` is null — see the writer.
+    // The rest is read even under `type: null`, as the writer keeps it.
     cfg.plots.types = rp.type == null ? []
       : rp.type === "all" ? window.PLOT_TYPE_VALUES.slice()
       : String(rp.type).split(",").map((s) => s.trim()).filter(Boolean);

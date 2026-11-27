@@ -2,8 +2,7 @@
 
 const { useState, useEffect, useRef } = React;
 
-//----- Why a load_config result cannot seed the form, else null. config_io answers {} for a
-//      file it cannot read or that holds no mapping, and {__error__} for unparseable YAML -----//
+//----- Why a load_config result ({} or {__error__}) cannot seed the form, else null -----//
 function loadFailure(raw) {
   if (raw && raw.__error__) return `parse error · ${raw.__error__}`;
   if (!raw || typeof raw !== "object" || !Object.keys(raw).length) {
@@ -15,8 +14,7 @@ function loadFailure(raw) {
 //----- Root component: owns the config, the theme, and the pipeline state machine -----//
 function App() {
   const [cfg, setCfg] = useState(() => JSON.parse(JSON.stringify(window.INITIAL_CONFIG)));
-  // Save and Run rewrite config.yaml whole from `cfg`, so neither may write until a load has
-  // succeeded: { ok: false, error: null } is a load in flight, a set `error` one that failed.
+  // Save and Run rewrite config.yaml from `cfg`, so both wait for a load: error null = loading.
   const [load, setLoad] = useState({ ok: false, error: null });
   const [theme, setTheme] = useState(() => localStorage.getItem("np:theme") || "light");
   const [yamlOpen, setYamlOpen] = useState(false);
@@ -24,9 +22,7 @@ function App() {
   const toastTimer = useRef(null);
 
   const [saving, setSaving] = useState(false);
-  // Pipeline lifecycle: idle → running → succeeded | failed | cancelled. A terminal state
-  // stays until the overlay is dismissed, then acknowledge_pipeline resets the backend,
-  // so a fast finish is never missed between two polls.
+  // idle → running → succeeded | failed | cancelled; a finished state stays until dismissed.
   const [pipelineStatus, setPipelineStatus] = useState(null);
 
   const pipelineState = pipelineStatus?.state ?? "idle";
@@ -39,8 +35,7 @@ function App() {
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  //----- Read config.yaml into the form. A failure leaves the form as it was and keeps
-  //      writes blocked until a later reload succeeds -----//
+  //----- Read config.yaml into the form; a failure keeps the form and blocks writes -----//
   const loadConfig = async () => {
     const api = window.pywebview?.api;
     if (!api?.load_config) return;
@@ -69,10 +64,14 @@ function App() {
     toastTimer.current = setTimeout(() => setToast(null), 3200);
   };
 
-  //----- Refuses (with a toast) while no load has succeeded; true means "do not write" -----//
+  //----- True, with a toast, while no load has succeeded or a sample key is used twice -----//
   const writeBlocked = () => {
-    if (load.ok) return false;
-    showToast(load.error ? "Config not loaded · fix the file, then Reload" : "Config still loading", "danger");
+    const { repeated } = window.sampleKeyIssues(cfg);
+    if (!load.ok) {
+      showToast(load.error ? "Config not loaded · fix the file, then Reload" : "Config still loading", "danger");
+    } else if (repeated.length) {
+      showToast(`Sample key used twice · ${repeated.join(", ")} · rename one first`, "danger");
+    } else return false;
     return true;
   };
 
@@ -88,8 +87,10 @@ function App() {
       }
       if (writeBlocked()) return;
       const res = await api.save_config(window.configToObject(cfg));
-      if (res?.ok) showToast(`Saved to ${res.path}`, "success");
-      else showToast(`Save failed · ${res?.error || "unknown error"}`, "danger");
+      if (!res?.ok) showToast(`Save failed · ${res?.error || "unknown error"}`, "danger");
+      else if (res.comments_kept === false) {
+        showToast(`Saved to ${res.path} · its comments could not be kept`, "danger");
+      } else showToast(`Saved to ${res.path}`, "success");
     } finally {
       setSaving(false);
     }
@@ -104,10 +105,7 @@ function App() {
       return;
     }
     if (writeBlocked()) return;               // run_pipeline saves the config before launching
-    // Clear any stale terminal state so the polling effect can't snap the
-    // overlay back to a prior 'succeeded'/'failed' as the new run starts.
-    // If the backend refuses (a previous run is still draining), surface
-    // that instead of plowing into run_pipeline which would also reject.
+    // Clear the last finished state first; a refusal means the previous run is still ending.
     if (api.acknowledge_pipeline) {
       const ack = await api.acknowledge_pipeline();
       if (ack && ack.ok === false) {
@@ -116,10 +114,17 @@ function App() {
       }
     }
     setPipelineStatus({ state: "running", elapsed: 0 });
-    const res = await api.run_pipeline(window.configToObject(cfg));
+    let res;
+    try {
+      res = await api.run_pipeline(window.configToObject(cfg));
+    } catch (exc) {
+      res = { ok: false, error: String(exc?.message || exc) };
+    }
     if (!res?.ok) {
-      setPipelineStatus({ state: "failed", returncode: -1, elapsed: 0 });
-      showToast(`Run failed · ${res?.error || "unknown error"}`, "danger");
+      // Snakemake never started, so there is no exit code: the reason stands in for the log.
+      const reason = res?.error || "unknown error";
+      setPipelineStatus({ state: "failed", returncode: null, elapsed: 0, log_tail: reason });
+      showToast(`Run failed · ${reason}`, "danger");
     }
   };
 
@@ -146,8 +151,7 @@ function App() {
       if (cancelled) return;
       try {
         const status = await api.pipeline_status();
-        // Race: between optimistic running and run_pipeline returning, the
-        // backend reports idle. Ignore so the overlay doesn't flicker back.
+        // The backend reads idle until run_pipeline returns; ignore that.
         if (cancelled || status.state === "idle") return;
         setPipelineStatus(status);
         if (status.state === "succeeded") {

@@ -1,13 +1,10 @@
-// Novum Pipeline — shared form components (React, Babel)
-//
-// Published on `window` at the foot of this file: each <script type="text/babel"> is
-// transpiled into its own scope, so nothing here is visible to sections.jsx until listed.
+// Novum Pipeline — shared form components (React, Babel), published on `window` at the foot.
 
 const { useState, useRef, useEffect, useMemo } = React;
 
-//----- primitives — the small controls every section builds from -----//
+//----- primitives -----//
 
-//----- iOS-style boolean switch, used wherever a field is on/off rather than valued -----//
+//----- On/off switch -----//
 function Toggle({ on, onChange, ariaLabel, disabled = false }) {
   return (
     <button
@@ -21,9 +18,8 @@ function Toggle({ on, onChange, ariaLabel, disabled = false }) {
   );
 }
 
-//----- Grey labeled subcard. `right` lets a Toggle/badge sit on the label row, mirroring
-//      NullableField's top-row treatment; `locked` carries the same hatched fill that
-//      NullableField uses for a field another setting has taken over -----//
+//----- Grey labeled subcard. `right` sits on the label row; `locked` gives the hatched fill of
+//      a field another setting has taken over -----//
 function Subcard({ label, hint, right, locked = false, children }) {
   return (
     <div className={`subcard ${locked ? "locked" : ""}`}>
@@ -49,18 +45,22 @@ function SelectSubcard({ label, hint, options, value, onChange }) {
   );
 }
 
-//----- Subcard holding one number input; `attrs` carries its min and step -----//
+//----- Subcard with one number input (`attrs`: min, step). An empty box or a value below min
+//      is never stored, so the box goes back to the last value -----//
 function NumberSubcard({ label, hint, value, onChange, ...attrs }) {
+  const accept = (text) => {
+    const n = Number(text);
+    if (text !== "" && !(n < attrs.min)) onChange(n);
+  };
   return (
     <Subcard label={label} hint={hint}>
       <input className="input mono" type="number" {...attrs} value={value}
-             onChange={(e) => onChange(Number(e.target.value))} />
+             onChange={(e) => accept(e.target.value)} />
     </Subcard>
   );
 }
 
-//----- Subcard whose body is a flex-wrap row of PillToggles. Used for the three IntaRNA
-//      "Constraints" blocks and the Plots type selector -----//
+//----- Subcard whose body is a wrapping row of PillToggles -----//
 function PillGroup({ label, hint, children }) {
   return (
     <Subcard label={label} hint={hint}>
@@ -71,8 +71,7 @@ function PillGroup({ label, hint, children }) {
   );
 }
 
-//----- Pill-style boolean toggle — the flag vocabulary shared by the IntaRNA constraint
-//      groups (seed / accessibility / output) and the Plots type selector -----//
+//----- Pill-style on/off toggle, for the IntaRNA flag groups and the plot types -----//
 function PillToggle({ on, onChange, label }) {
   return (
     <button
@@ -91,9 +90,7 @@ function PillToggle({ on, onChange, label }) {
   );
 }
 
-//----- Single-select segmented control, used for the two variant switches. A radiogroup
-//      (not a tablist: there are no tabpanels) with roving tabindex and arrow-key
-//      navigation, so it is one tab stop and reads correctly to a screen reader -----//
+//----- Single-select segmented control: a radiogroup, one tab stop, arrow keys move -----//
 function SegmentedControl({ options, value, onChange, ariaLabel }) {
   const ref = useRef(null);
   const idx = Math.max(0, options.findIndex((o) => o.value === value));
@@ -129,11 +126,8 @@ function SegmentedControl({ options, value, onChange, ariaLabel }) {
   );
 }
 
-//----- Wraps a parameter group that goes inert for the current variant (calibration off,
-//      seed enforcement off, accessibility Off, plots disabled). The native
-//      <fieldset disabled> removes every nested control from the tab order and the a11y
-//      tree for free; `.group-fieldset` strips the browser chrome and carries the dim.
-//      `className` is the inner layout class the group used standalone -----//
+//----- Wraps a group that is inert under the current settings; <fieldset disabled> takes its
+//      controls out of the tab order. `className` is the inner layout class -----//
 function DisableGroup({ disabled, className = "", children }) {
   return (
     <fieldset className="group-fieldset" disabled={disabled}>
@@ -142,16 +136,13 @@ function DisableGroup({ disabled, className = "", children }) {
   );
 }
 
-//----- Inline advisory beside a group header. "muted" = inert but harmless; "warn" = the
-//      config will actually misbehave (mirrors a backend validator) -----//
+//----- Note beside a group header: "muted" = inert, "warn" = the run misbehaves -----//
 function InlineNote({ tone = "muted", children }) {
   return <span className={`hint italic inline ${tone === "warn" ? "warn" : ""}`}>{children}</span>;
 }
 
-//----- Focus management for the run overlay and YAML drawer. On open: remember the focused
-//      element, move focus inside, trap Tab and (when onEscape is given) close on Escape.
-//      On close: restore focus. Esc is read through a ref so callers can gate it — no
-//      dismiss while the pipeline runs — without re-running the trap -----//
+//----- Focus for the run overlay and YAML panel: move in on open, trap Tab, close on Escape
+//      when `onEscape` is given, and restore focus on close -----//
 function useDialog(ref, open, { onEscape } = {}) {
   const prevFocus = useRef(null);
   const escRef = useRef(onEscape);
@@ -164,9 +155,7 @@ function useDialog(ref, open, { onEscape } = {}) {
     prevFocus.current = document.activeElement;
     const SEL = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
     const focusables = () => Array.from(node.querySelectorAll(SEL));
-    // preventScroll: the drawer/overlay is absolutely positioned and animates
-    // in via transform; a plain focus() would scroll the (overflow:hidden but
-    // still scrollable) content area to "reach" it, jolting the background.
+    // preventScroll: a plain focus() scrolls the content toward the sliding panel.
     (focusables()[0] || node).focus({ preventScroll: true });
 
     const onKeyDown = (e) => {
@@ -194,8 +183,7 @@ function useDialog(ref, open, { onEscape } = {}) {
   }, [open]);
 }
 
-//----- Catches render errors anywhere in its subtree. Without this, one thrown exception
-//      unmounts the whole App and the user is left looking at a blank window -----//
+//----- Catches render errors below it, so one exception does not blank the window -----//
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -235,10 +223,15 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-//----- Browser-preview fallback where no native file picker exists — used by PathInput and
-//      by KeyedFileRow's free-form mode -----//
-function promptBrowse(current, placeholder, label) {
-  return prompt(`${label} (simulated)`, current || placeholder || "");
+//----- Native file or folder dialog: the picked path, or null on cancel. Without the launcher
+//      it falls back to a text prompt -----//
+async function browsePath(kind, current, placeholder) {
+  const api = window.pywebview?.api;
+  if (typeof api?.pick_path !== "function") {
+    return prompt(`Select ${kind} (simulated)`, current || placeholder || "");
+  }
+  const res = await api.pick_path(kind, current || "");
+  return res?.ok ? res.path : null;
 }
 
 //----- Single free-text path plus a Browse button (the results directory) -----//
@@ -255,8 +248,8 @@ function PathInput({ value, onChange, placeholder }) {
       <button
         className="btn"
         type="button"
-        onClick={() => {
-          const pick = promptBrowse(value, placeholder, "Select folder");
+        onClick={async () => {
+          const pick = await browsePath("folder", value, placeholder);
           if (pick != null) onChange(pick);
         }}
         title="Browse…"
@@ -267,9 +260,7 @@ function PathInput({ value, onChange, placeholder }) {
   );
 }
 
-//----- Plain helper (no React state) — the add/update/remove closures every list-edit
-//      section needs. `minLength` keeps a section from emptying itself below a sentinel
-//      (queries and targets require one row) -----//
+//----- Add/update/remove for a list section; `minLength` rows are always kept -----//
 function makeListEditor(items, setItems, makeItem, minLength = 0) {
   return {
     add: () => setItems([...items, makeItem()]),
@@ -303,8 +294,7 @@ function PairListEditor({ heading, noun, valueHeader, valuePlaceholder, items, e
       </div>
       <div className="stack xs">
         {items.map((it, i) => {
-          // A miRNA typed without a value is *orphaned*: configToObject drops rows with a
-          // blank value, so it would vanish on save. Flag it rather than discard it silently.
+          // Save drops a row with no value, so a lone miRNA is flagged.
           const orphanMirna = !!(it.mirna && it.mirna.trim() && !(it.value && it.value.trim()));
           return (
             <div key={it.id} className="pair-row">
@@ -338,14 +328,11 @@ function PairListEditor({ heading, noun, valueHeader, valuePlaceholder, items, e
 
 //----- launcher bridge -----//
 
-//----- Calls a Python API method exposed by UI/launcher.py (via PyWebView's js_api). The
-//      single return value carries the whole contract, so no caller can re-derive it a
-//      second way:
-//        undefined → no bridge yet (browser preview) · null → bridge found, fetch in flight
-//        []        → the API returned nothing        · [...] → files
-//      KeyedFileRow reads exactly these sentinels; don't repurpose one without it -----//
+//----- A launcher directory listing as [items, refresh]. items: undefined = no bridge, null =
+//      loading, [] = empty, [...] = files; KeyedFileRow reads exactly these -----//
 function useApiList(method) {
   const [items, setItems] = useState(undefined);
+  const [epoch, setEpoch] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -365,31 +352,28 @@ function useApiList(method) {
     const onReady = () => fetchOnce();
     window.addEventListener("pywebviewready", onReady);
     return () => { cancelled = true; window.removeEventListener("pywebviewready", onReady); };
-  }, [method]);
+  }, [method, epoch]);
 
-  return items;
+  return [items, () => setEpoch((n) => n + 1)];
 }
 
 //----- keyed file/path row -----//
 
-//----- The keyed-row grid, shared by a section's column header and its data rows so the
-//      headings can never drift out of line with their columns. The extra track carries the
-//      free-form Browse button, which only the no-bridge preview form shows -----//
-const keyedRowClass = (usePicker) => `keyed-row${usePicker ? "" : " with-browse"}`;
-
-//----- One row used by both Queries and Targets. With `items` an array (possibly empty) or
-//      null it renders the launcher-driven dropdown; `undefined` falls back to a free-form
-//      path input + simulated browse, for browser previews with no bridge -----//
+//----- One Queries or Targets row: a dropdown over the listed folder, or a path box without
+//      the launcher. A path outside the folder stays selectable and is marked -----//
 function KeyedFileRow({
   keyVal, pathVal, onKey, onPath, onRemove, canRemove,
   placeholderKey, placeholderPath, items, emptyHint,
 }) {
   const usePicker = items !== undefined;
   const loading = items === null;
-  const empty = usePicker && !loading && items.length === 0;
+  const listed = items || [];
+  const outside = pathVal && !loading && !listed.some((f) => f.path === pathVal);
+  const options = outside ? [{ name: `${pathVal} · not in folder`, path: pathVal }, ...listed] : listed;
+  const empty = options.length === 0;   // read only after `loading`
 
   return (
-    <div className={keyedRowClass(usePicker)}>
+    <div className="keyed-row">
       <input
         className="input mono"
         value={keyVal}
@@ -408,7 +392,7 @@ function KeyedFileRow({
           <option value="" disabled>
             {loading ? "Loading…" : empty ? (emptyHint || "No files") : "— select a file —"}
           </option>
-          {!loading && !empty && items.map((f) => (
+          {options.map((f) => (
             <option key={f.path} value={f.path}>{f.name}</option>
           ))}
         </select>
@@ -422,20 +406,18 @@ function KeyedFileRow({
           aria-label="Path"
         />
       )}
-      {!usePicker && (
-        <button
-          className="btn sm"
-          type="button"
-          onClick={() => {
-            const pick = promptBrowse(pathVal, placeholderPath, "Select file");
-            if (pick != null) onPath(pick);
-          }}
-          title="Browse…"
-          aria-label="Browse…"
-        >
-          <FolderIcon />
-        </button>
-      )}
+      <button
+        className="btn sm"
+        type="button"
+        onClick={async () => {
+          const pick = await browsePath("file", pathVal, placeholderPath);
+          if (pick != null) onPath(pick);
+        }}
+        title="Browse…"
+        aria-label="Browse…"
+      >
+        <FolderIcon />
+      </button>
       <button
         className="btn sm danger-ghost"
         onClick={onRemove}
@@ -474,45 +456,58 @@ function StopIcon() { return <svg width="11" height="11" viewBox="0 0 12 12" ari
 
 //----- nullable numeric input -----//
 
-//----- A config field that can be null. The toggle collapses it to null ("AUTO"), and a
-//      `forcedNull` field is one another setting has taken over — shown locked, not blank,
-//      so the value the user typed survives the round trip -----//
+//----- A config field that can be null: the toggle off writes null. A `forcedNull` field is
+//      taken over by another setting and shown locked, keeping its typed value -----//
 function NullableField({
   name, doc, value, onChange,
-  kind = "number",        // "number" | "integer" | "pair"
+  kind = "number",        // "number" | "integer" | "pair" | "text"
   pairLabels,             // ["start nt", "end nt"] etc.
   pairNumber = "integer", // "integer" | "float": what each side of a pair accepts
   forcedNull = false,
   forcedNullHint,
   nullHint,
   autoTag,                // OFF-state tag; names the value the tool falls back to
+  pattern,                // "text" only: a RegExp a non-blank value must match
+  placeholder,            // "text" only
   min,
   max
 }) {
   const on = !forcedNull && value.set;
-  // `<input type=number>` doesn't clamp typed input — bounce negatives only,
-  // don't bump partial digits up to `min` mid-stroke.
-  const clamp = (n) =>
-    typeof n === "number" && min != null && min >= 0 && n < 0 ? min : n;
+  // `<input type=number>` doesn't clamp typed input. Bounce to `min` only what more typing
+  // cannot make valid (below `lowest`): "1" on the way to "12" stays, a whole-number 0 does not.
+  const clamp = (n, lowest) => (min != null && min >= 0 && n < min && n < lowest ? min : n);
   const toInt = (s) => {
     if (s === "" || s === "-") return s;
     const n = parseInt(s, 10);
-    return Number.isFinite(n) ? clamp(n) : "";
+    return Number.isFinite(n) ? clamp(n, 1) : "";
   };
-  // undefined = partial input ("1e", ".", "-") to ignore; a stored "-" or NaN would
-  // serialize into the YAML verbatim.
+  // undefined = partial input ("1e", ".", "-"), ignored: stored, it would reach the YAML.
   const toFloat = (s) => {
     if (s === "") return s;
     const n = Number(s);
-    return Number.isFinite(n) ? clamp(n) : undefined;
+    return Number.isFinite(n) ? clamp(n, 0) : undefined;
   };
   const pairFloat = pairNumber === "float";
-  // Four outcomes, read top to bottom rather than as one nested ternary in the JSX.
   let body;
   if (forcedNull) {
     body = <div className="ghost-input">{forcedNullHint || "null · provided elsewhere"}</div>;
   } else if (!on) {
     body = <div className="ghost-input">{nullHint || "null · loose"}</div>;
+  } else if (kind === "text") {
+    const text = value.value ?? "";
+    const invalid = !!(pattern && text.trim() && !pattern.test(text.trim()));
+    body = (
+      <input
+        className="input mono"
+        type="text"
+        spellCheck={false}
+        placeholder={placeholder}
+        value={text}
+        style={{ borderColor: invalid ? "var(--danger)" : undefined }}
+        aria-invalid={invalid}
+        onChange={(e) => onChange({ ...value, value: e.target.value })}
+      />
+    );
   } else if (kind === "pair") {
     // `.pair-input` is a 3-column grid, so the separator must stay the middle child.
     body = (
@@ -581,8 +576,7 @@ function NullableField({
 
 //----- feedback / status -----//
 
-//----- Dual-orbit spinner. `state` swaps the live spin for a tick or a cross when the run
-//      terminates; `size` toggles the in-button "sm" variant -----//
+//----- Spinner; `state` swaps it for a tick or a cross at the end, "sm" fits a button -----//
 function Spinner({ state = "running", size = "md" }) {
   const cls = ["spinner", size === "md" ? "" : size,
                state === "success" ? "done success" : "",
@@ -606,21 +600,18 @@ function Toast({ tone = "neutral", children }) {
   return <div className={cls}>{children}</div>;
 }
 
-//----- "1 query" / "3 queries" — the single home of these plural rules, shared by the run
-//      scope below and each keyed section's row count -----//
+//----- "1 query" / "3 queries": the one place for these plurals -----//
 function countOf(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-//----- Run scope, phrased one way everywhere: "3 queries × 2 targets · 16 threads". Used by
-//      the actions-bar ready state and the run overlay subhead -----//
+//----- Run scope, e.g. "3 queries × 2 targets · 16 threads per job" -----//
 function formatScope(queries, targets, threads) {
   return `${countOf(queries, "query", "queries")} × ${countOf(targets, "target", "targets")}`
-       + ` · ${threads} threads`;
+       + ` · ${threads} threads per job`;
 }
 
-// Mono mm:ss (or h:mm:ss for >1h runs) formatter — defensive against
-// undefined while polling.
+//----- mm:ss, or h:mm:ss past an hour; undefined reads as 0 -----//
 function formatElapsed(seconds) {
   const s = Math.max(0, Math.floor(seconds || 0));
   const h = Math.floor(s / 3600);
@@ -642,8 +633,7 @@ function ActivityRail({ label, elapsed, tone = "live" }) {
   );
 }
 
-//----- The four overlay faces. Hoisted out of the component: the copy is static, and the
-//      overlay re-renders on every poll tick for the whole life of a run -----//
+//----- The four overlay faces, built once: the overlay re-renders on every poll -----//
 const RUN_VIEWS = {
   running: {
     glyph: "running",
@@ -659,7 +649,8 @@ const RUN_VIEWS = {
   failed: {
     glyph: "failure",
     headline: "Pipeline failed",
-    sub: ({ code }) => `Snakemake exited with code ${code}. The end of the run log is below.`,
+    sub: ({ code }) => (code == null ? "Snakemake did not start. The reason is below."
+      : `Snakemake exited with code ${code}. The end of the run log is below.`),
   },
   cancelled: {
     glyph: "failure",
@@ -668,8 +659,7 @@ const RUN_VIEWS = {
   },
 };
 
-//----- Modal shown for the life of a run: live spinner, then the terminal state and, on a
-//      non-clean exit, the tail of the run log -----//
+//----- Modal for the life of a run: spinner, then the outcome and any log tail -----//
 function RunOverlay({ open, status, onCancel, onClose, threads, queries, targets }) {
   const state = status?.state || "running";
   const elapsed = status?.elapsed || 0;
@@ -682,8 +672,7 @@ function RunOverlay({ open, status, onCancel, onClose, threads, queries, targets
   // Esc dismisses only on a terminal state; while running, the only exit is Cancel.
   useDialog(cardRef, open, { onEscape: running ? null : onClose });
 
-  // Snakemake prints the failing rule and traceback at the very end, so jump
-  // the log panel to its tail the moment it appears.
+  // The failing rule is at the end of the log, so show the tail first.
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [logTail]);
@@ -746,20 +735,15 @@ function Hero({ cfg }) {
   );
 }
 
-//----- Sticky footer: readiness summary on the left, primary actions on the right.
-//      `pipelineState`/`elapsed` come from the parent state machine and drive the activity
-//      rail while the pipeline is alive -----//
+//----- Sticky footer: readiness left, actions right, and the activity rail during a run -----//
 function ActionsBar({
   cfg, onSave, onRun, onToggleYAML, theme, onTheme,
   pipelineState, elapsed, saving,
 }) {
   const queriesOk = cfg.queries.length >= 1 && cfg.queries.every((q) => q.key.trim() && q.path.trim());
   const targetsOk = cfg.targets.length >= 1 && cfg.targets.every((t) => t.key.trim() && t.path && t.path.trim());
-  const queryKeys = cfg.queries.map((q) => (q.key || "").trim()).filter(Boolean);
-  const targetKeys = cfg.targets.map((t) => (t.key || "").trim()).filter(Boolean);
-  const missingInQueries = targetKeys.filter((k) => !queryKeys.includes(k));   // target key, no query
-  const extraInQueries = queryKeys.filter((k) => !targetKeys.includes(k));     // query key, no target
-  const keysMatch = missingInQueries.length === 0 && extraInQueries.length === 0;
+  const keys = window.sampleKeyIssues(cfg);
+  const keysMatch = !keys.missing.length && !keys.extra.length && !keys.repeated.length;
   const ready = queriesOk && targetsOk && keysMatch && cfg.results_dir.trim();
 
   const running = pipelineState === "running";
@@ -782,7 +766,9 @@ function ActionsBar({
       <div className="status">
         <span className="status-dot warn" />
         <span style={{ color: "var(--danger)" }}>
-          queries/targets keys must match · Missing in queries: [{missingInQueries.join(", ")}]; extra in queries: [{extraInQueries.join(", ")}]
+          {keys.repeated.length
+            ? `each sample key once · used twice: [${keys.repeated.join(", ")}]`
+            : `queries/targets keys must match · Missing in queries: [${keys.missing.join(", ")}]; extra in queries: [${keys.extra.join(", ")}]`}
         </span>
       </div>
     );
@@ -831,16 +817,27 @@ function ActionsBar({
   );
 }
 
-//----- Slide-up YAML drawer with syntax highlighting and copy/save actions -----//
+//----- Slide-up YAML panel: what Save would write (api.preview_config), fetched on open since
+//      the panel is modal. Without the launcher it shows JSON -----//
 function YAMLDrawer({ open, onClose, cfg, onSave }) {
-  // The drawer stays mounted (CSS-toggled), so gate the serialize/highlight work
-  // on `open` — otherwise every keystroke that mutates `cfg` rebuilds the YAML
-  // for a hidden panel.
-  const lines = useMemo(() => (open ? window.buildYAML(cfg) : null), [cfg, open]);
-  const html = useMemo(() => (lines ? window.renderYAML(lines) : ""), [lines]);
-  // The plain-text form is only needed when the user clicks Copy — build it lazily so the
-  // drawer doesn't pay for it on every keystroke that mutates `cfg`.
-  const copy = () => { if (lines) navigator.clipboard?.writeText(window.renderYAMLPlain(lines)); };
+  const [text, setText] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const obj = window.configToObject(cfg);
+    const api = window.pywebview?.api;
+    if (typeof api?.preview_config !== "function") {
+      setText(JSON.stringify(obj, null, 2));
+      return;
+    }
+    let live = true;
+    const show = (t) => { if (live) setText(t); };
+    api.preview_config(obj)
+      .then((res) => show(res?.ok ? res.text : `# preview failed · ${res?.error || "unknown error"}`))
+      .catch((exc) => show(`# preview failed · ${exc?.message || exc}`));
+    return () => { live = false; };
+  }, [open, cfg]);
+  const html = useMemo(() => window.highlightYAML(text), [text]);
+  const copy = () => navigator.clipboard?.writeText(text);
 
   const drawerRef = useRef(null);
   useDialog(drawerRef, open, { onEscape: onClose });
@@ -876,14 +873,13 @@ function YAMLDrawer({ open, onClose, cfg, onSave }) {
   );
 }
 
-//----- Publish to window for the other scripts. Each <script type="text/babel"> is
-//      transpiled into its OWN scope, so nothing here is global until it is listed -----//
+//----- Publish to window: each text/babel script runs in its own scope -----//
 Object.assign(window, {
   Toggle, Subcard, SelectSubcard, NumberSubcard, PillGroup, PillToggle, SegmentedControl, DisableGroup, InlineNote, ErrorBoundary,
-  PathInput, KeyedFileRow, PairListEditor, keyedRowClass,
+  PathInput, KeyedFileRow, PairListEditor,
   FolderIcon, PlusIcon, TrashIcon, CodeIcon, PlayIcon, SaveIcon, SunIcon, MoonIcon, CopyIcon,
   CheckIcon, XIcon, StopIcon,
-  NullableField, useApiList, makeListEditor, promptBrowse,
+  NullableField, useApiList, makeListEditor,
   Spinner, Toast, ActivityRail, RunOverlay,
   Hero, ActionsBar, YAMLDrawer,
   formatElapsed, formatScope, countOf,

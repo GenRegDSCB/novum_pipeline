@@ -47,10 +47,8 @@
   --accent-ink-a60: rgba(0, 69, 54, 0.6);
   --danger-a12:    rgba(210, 76, 73, 0.12);
 
-  /* Page zoom for HiDPI / 4K displays. QtWebEngine on WSLg ignores
-     --force-device-scale-factor, so we scale here. Tune by editing this
-     single value: 1.0 (default) → 1.25 → 1.5 → 2.0. Layout uses
-     calc(100vh / var(--ui-zoom)) so the page stays viewport-sized. */
+  /* Page zoom (QtWebEngine on WSLg ignores Qt's scale factor); layouts use
+     calc(100vh / var(--ui-zoom)). */
   --ui-zoom: 1.25;
 }
 
@@ -135,7 +133,7 @@ body {
   gap: 18px;
 }
 
-/*----- a wrapping row of pills (a Constraints group, the plot-type selector) -----*/
+/*----- a wrapping row of pills -----*/
 .pill-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /*----- forms -----*/
@@ -186,7 +184,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.12s;
+  /* Named, not `all`: an animated visibility leaves a just-opened panel's buttons unfocusable. */
+  transition: background 0.12s, border-color 0.12s, color 0.12s, filter 0.12s, opacity 0.12s;
   white-space: nowrap;
 }
 .btn:hover { background: var(--bg-2); border-color: var(--line-2); }
@@ -249,12 +248,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px 18px; }
 
-/* Keyed rows: [key] [file] [browse?] [remove], and the plots pair rows [value] [miRNA]
-   [remove]. Each section's column header uses the same grid as its data rows via `.head`,
-   so a heading cannot drift out of line with the column it names. */
+/* Keyed rows and plots pair rows; a column header shares its rows' grid through `.head`. */
 .keyed-row, .pair-row { display: grid; grid-template-columns: 180px 1fr auto; gap: 8px; }
-.keyed-row { align-items: center; }
-.keyed-row.with-browse { grid-template-columns: 180px 1fr auto auto; }
+.keyed-row { align-items: center; grid-template-columns: 180px 1fr auto auto; }
 .keyed-row.head, .pair-row.head { padding: 0 2px; margin-bottom: 6px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .stack.sm { gap: 10px; }
@@ -269,7 +265,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  transition: all 0.15s;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
 }
 .nullable.on {
   background: var(--surface);
@@ -294,8 +290,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .auto-tag.locked { color: var(--warn); }
 
-/* Section eyebrow / column-header label.
-   `.eyebrow.strong` is the slightly bolder variant used for inline group headings. */
+/* Section eyebrow / column-header label; `.strong` for inline group headings. */
 /*----- Inline literals (a sample key, a config field name) quoted inside prose. -----*/
 code { font-family: var(--font-mono); }
 
@@ -314,8 +309,7 @@ code { font-family: var(--font-mono); }
 
 .spacer { flex: 1; }
 
-/* Group header: title left, notes/action right. `.group` is the parameter-group variant
-   (IntaRNA's Helix/Seed/Accessibility/Output), which sits 2px looser. */
+/* Group header: title left, notes/action right; `.group` for IntaRNA's parameter groups. */
 .row-head {
   display: flex;
   align-items: center;
@@ -375,9 +369,7 @@ code { font-family: var(--font-mono); }
 }
 .nullable.on .auto-tag { color: var(--accent-ink); }
 
-/* Labeled grey subcard — non-nullable equivalent of `.nullable`.
-   Gives plain Fields, switchers and standalone toggles the same
-   surface-2 chrome that nullable inputs already get. */
+/* Labeled grey subcard: the `.nullable` surface for fields that cannot be null. */
 .subcard {
   display: flex;
   flex-direction: column;
@@ -465,6 +457,7 @@ code { font-family: var(--font-mono); }
 .yaml-panel .y-null { color: rgb(149, 160, 171); font-style: italic; }
 .yaml-panel .y-bool { color: rgb(241, 158, 151); }
 .yaml-panel .y-num { color: rgb(244, 181, 129); }
+.yaml-panel .y-comment { color: rgb(149, 160, 171); }
 
 .nullable.locked,
 .subcard.locked {
@@ -521,8 +514,7 @@ code { font-family: var(--font-mono); }
   box-shadow: 0 0 0 3px rgba(208, 153, 69, 0.18);
 }
 
-/* Inline accent indicator (e.g. drawer-trigger button). Margin-right is
-   baked in because every current use precedes label text. */
+/* Inline accent dot; its right margin assumes label text follows. */
 .accent-dot {
   display: inline-block;
   width: 6px; height: 6px;
@@ -546,16 +538,20 @@ code { font-family: var(--font-mono); }
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
-  transition: transform 0.32s cubic-bezier(.2,.8,.2,1), opacity 0.25s;
+  /* Hidden, not just transparent, so its buttons leave the Tab order — see .run-overlay. */
+  transition: transform 0.32s cubic-bezier(.2,.8,.2,1), opacity 0.25s, visibility 0s 0.32s;
   z-index: 40;
   overflow: hidden;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 .yaml-drawer.open {
   transform: translate(-50%, 50%);
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition-delay: 0s;
 }
 .yaml-drawer .head {
   display: flex; align-items: center; justify-content: space-between;
@@ -626,10 +622,7 @@ code { font-family: var(--font-mono); }
 /*----- section anchor scroll offset -----*/
 section[data-anchor] { scroll-margin-top: 20px; }
 
-/*----- hero — Page masthead above the form. Deliberately borderless and chrome-free so it reads
-        as the page heading, not another section card. One quiet metric (optional params set)
-        sits opposite the title; the redundant query/target/thread counts live in the form and
-        the actions bar instead. -----*/
+/*----- hero — borderless page heading above the form, one metric opposite the title -----*/
 .hero {
   display: flex;
   align-items: flex-end;
@@ -672,8 +665,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
   color: var(--fg-4);
 }
 
-/*----- toast — Tiny status pill anchored to the bottom-right. Reserved for one-shot
-        confirmations; persistent state lives in the activity rail or run overlay instead. -----*/
+/*----- toast — one-shot status pill, bottom right -----*/
 .toast {
   position: fixed;
   bottom: 96px;
@@ -702,10 +694,8 @@ section[data-anchor] { scroll-margin-top: 20px; }
   to   { transform: translateY(0); opacity: 1; }
 }
 
-/*----- spinner — "Hybridization" indicator: two counter-rotating rings around a pulsing seed.
-        Reads as molecular orbit at large size, as a simple progress dot inline in buttons.
-        Implementation note: the inner ring uses --inner-inset so we can override it on smaller
-        sizes without redeclaring the rule. -----*/
+/*----- spinner — two counter-rotating rings around a pulsing seed; --inner-inset sizes the
+        inner ring -----*/
 .spinner {
   --size: 96px;
   --thickness: 1.6px;
@@ -751,9 +741,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
 .spinner.sm .seed { display: none; }
 .spinner.lg  { --size: 112px; }
 
-/* Done states: spinner morphs into a tick or a cross when the run
-   ends. We keep the outer ring for shape continuity, but freeze
-   the animation and overlay an SVG glyph. */
+/* Done states: the outer ring freezes under a tick or a cross. */
 .spinner.done::before { animation: none; opacity: 0.35; }
 .spinner.done::after { display: none; }
 .spinner.done .seed { display: none; }
@@ -780,9 +768,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
   100% { box-shadow: 0 0 0 0   rgba(0, 0, 0, 0); }
 }
 
-/*----- run overlay — Modal blocker shown for the duration of a snakemake run. Sits inside
-        .window so it only covers the app surface, not the full viewport — matches yaml-drawer's
-        containment strategy. -----*/
+/*----- run overlay — modal for the length of a run, inside .window like the YAML panel -----*/
 .run-overlay {
   position: absolute;
   inset: 0;
@@ -793,20 +779,14 @@ section[data-anchor] { scroll-margin-top: 20px; }
   -webkit-backdrop-filter: blur(8px) saturate(1.15);
   backdrop-filter: blur(8px) saturate(1.15);
   opacity: 0;
-  /* `visibility`, not opacity alone, so the hidden overlay paints nothing. The delay lets
-     the fade render before it is taken out of the flow. */
+  /* `visibility` so the hidden overlay paints nothing; the delay lets the fade finish. */
   visibility: hidden;
   pointer-events: none;
   transition: opacity 0.28s ease-out, visibility 0s 0.28s;
 }
 
-/* `visibility: hidden` suppresses the PAINT but not the animation: per CSS Animations a
-   hidden element's `infinite` animations keep being sampled, so the renderer keeps asking
-   for frames. The overlay is always mounted, and on this target none of the three spinner
-   animations can be composited off the main thread — `seed-pulse` animates `box-shadow`
-   (never compositable), and Chromium 87 does not composite pseudo-element animations at
-   all — so leaving them running costs main-thread work every frame for the life of the
-   window. Pausing freezes them mid-phase, so the fade still resumes cleanly on open. */
+/* A hidden element's `infinite` animations still run, and on the main thread here (box-shadow,
+   and Chromium 87 pseudo-elements), so the closed overlay pauses them. */
 .run-overlay:not(.open) .spinner::before,
 .run-overlay:not(.open) .spinner::after,
 .run-overlay:not(.open) .spinner .seed { animation-play-state: paused; }
@@ -890,9 +870,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
   justify-content: center;
 }
 
-/*----- activity rail — Replaces the static Ready/Resolve indicator in the actions bar when a
-        run is active. The dot has an outward ripple so the bar stays alive even when the user
-        scrolls away from the overlay. -----*/
+/*----- activity rail — replaces the Ready indicator in the actions bar during a run -----*/
 .activity-rail {
   display: inline-flex;
   align-items: center;
@@ -930,9 +908,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
 /*----- Solid (non-pulsing) dot for transient states like "saving". -----*/
 .activity-rail.solid .live-dot::after { animation: none; opacity: 0; }
 
-/*----- busy buttons — When a button is mid-action we lock pointer events, dim the surface a
-        hair, and (for primary) pull a shimmer across to keep the action visibly alive without
-        distracting from the overlay. -----*/
+/*----- busy buttons — no pointer events, a slight dim, and a shimmer on primary -----*/
 .btn[data-busy="true"] {
   pointer-events: none;
   opacity: 0.92;
@@ -960,11 +936,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
   100% { transform: translateX(100%); }
 }
 
-/*----- inert groups — Parameter groups that don't apply to the current variant (calibration
-        off, seed enforcement off, accessibility Off, plots disabled) are wrapped in <fieldset
-        disabled>, which removes every nested control from the tab order and the a11y tree
-        natively. The fieldset only carries the dim; it resets the browser's default chrome so
-        it lays out like a plain block. -----*/
+/*----- inert groups — a <fieldset disabled> without browser chrome, carrying the dim -----*/
 .group-fieldset {
   border: 0;
   margin: 0;
@@ -977,9 +949,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
 }
 .toggle:disabled { cursor: not-allowed; }
 
-/*----- run log — Tail of the snakemake log, shown inside the run overlay when a run fails or is
-        cancelled, so the trace is readable in-app instead of only in the launcher terminal.
-        Mirrors the YAML panel's dark mono treatment. -----*/
+/*----- run log — the snakemake log tail in the run overlay after a failed or cancelled run -----*/
 .run-log-wrap { margin-top: 16px; text-align: left; }
 .run-log {
   margin: 0;
@@ -1006,8 +976,7 @@ section[data-anchor] { scroll-margin-top: 20px; }
   word-break: break-all;
 }
 
-/* Respect users who've asked for less motion: freeze the orbit spinner,
-   ripple, shimmer, and slide transitions rather than loop them forever. */
+/* Reduced motion: freeze the spinner, ripple, shimmer and slides. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

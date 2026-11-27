@@ -1,13 +1,7 @@
-// Round-trips a raw config through the SHIPPED UI/src/data.js + UI/src/config.js, run in a
-// Node `vm` context, so test_ui_config_contract.py exercises the real serializer rather
-// than a Python re-implementation that would only ever test itself.
-//
-// Usage:   node _js_roundtrip.js <path/to/data.js> <path/to/config.js>  < input.json
-// stdin:   {"raw": <object to pass to hydrateConfig>}
-// stdout:  {"hydrated": <hydrateConfig(raw)>, "obj": <configToObject(hydrated)>,
-//           "optional": <countOptionalParams(hydrated)>}
-// A JS exception is left uncaught on purpose — a non-zero exit with a stack trace is a
-// test failure, not a value to compare.
+// Round-trips a raw config through the shipped data.js + config.js in a Node `vm`, for
+// test_ui_config_contract.py.
+// Usage:   node _js_roundtrip.js <data.js> <config.js>  < {"raw": <config>}
+// stdout:  {hydrated, obj, optional, layout, keys}. A JS exception exits non-zero on purpose.
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
@@ -18,8 +12,7 @@ if (!dataJsPath || !configJsPath) {
   process.exit(2);
 }
 
-// Real browsers have `window === globalThis`; data.js/config.js only ever write through
-// `window.X = ...`, so a self-referential sandbox reproduces that without a DOM.
+// The scripts only write `window.X`, so a sandbox that is its own `window` stands in.
 const sandbox = {};
 sandbox.window = sandbox;
 vm.createContext(sandbox);
@@ -30,4 +23,6 @@ const { raw } = JSON.parse(fs.readFileSync(0, "utf8"));
 const hydrated = sandbox.hydrateConfig(raw);
 const obj = sandbox.configToObject(hydrated);
 const optional = sandbox.countOptionalParams(hydrated);
-process.stdout.write(JSON.stringify({ hydrated, obj, optional }));
+const layout = sandbox.runLayout(hydrated);
+const keys = sandbox.sampleKeyIssues(hydrated);
+process.stdout.write(JSON.stringify({ hydrated, obj, optional, layout, keys }));

@@ -1,22 +1,22 @@
-// Drives the SHIPPED UI/src/*.jsx under Node, transpiled by the vendored Babel, so
-// test_ui_config_contract.py exercises real components rather than a re-implementation.
-// There is no DOM: function components are called directly and their element trees walked,
-// and App runs on a minimal hooks runtime (state, refs, effects) against a mocked bridge.
+// Drives the shipped UI/src/*.jsx under Node, transpiled by the vendored Babel, for
+// test_ui_config_contract.py. No DOM: components are called and their trees walked, and App
+// runs on a minimal hooks runtime against a mocked bridge.
 //
 // Usage:   node _jsx_harness.js <path/to/UI>  < input.json
 // stdin:   {"scenario": "field", "section": <window name>, "raw": <config>, "field": <name>,
 //           "typed": [[<"a"|"b"|"value">, <string>], ...]}
+//          `field` names a NullableField, or a NumberSubcard by its label.
 //       |  {"scenario": "app", "loads": [<load_config result>, ...], "actions": [<name>, ...],
-//           "bridge": "late"?}
-//          A load is returned as-is, except {"__throw__": msg} (rejects) and
+//           "bridge": "late"?, "run": <run_pipeline result>?}
+//          A result is returned as-is, except {"__throw__": msg} (rejects) and
 //          {"__pending__": true} (never settles). Actions: "save", "run", "reload".
-//          "late" mounts App on pywebview's empty `api: {}` and only then fills it and
-//          fires pywebviewready, as pywebview's two injection steps can.
-// stdout:  the scenario's JSON result (see each runner below).
-// A JS exception is left uncaught on purpose: a non-zero exit with a stack trace is a test
-// failure, not a value to compare.
+//          "late" mounts App on an empty `api: {}`, then fills it and fires pywebviewready.
+//       |  {"scenario": "highlight", "text": <YAML text>}
+// stdout:  the scenario's JSON result. A JS exception exits non-zero on purpose.
 "use strict";
+const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const vm = require("vm");
 
@@ -34,9 +34,28 @@ const PAGE_BABEL_OPTIONS = {
             "transform-flow-strip-types"],
 };
 
-//----- One page's worth of globals: the vendored libraries, then the scripts in the page's
-//      own order. Each .jsx runs in its own function scope, as the comment heading
-//      components.jsx says the page's text/babel tags do -----//
+//----- Babel's output for one .jsx, cached by a hash of path, Babel, options and source (the
+//      big files take ~0.8 s each). A miss loads Babel and replaces that file's old entry -----//
+const CACHE_DIR = path.join(os.tmpdir(), "novum-ui-jsx-cache");
+function transpile(file, loadBabel) {
+  const source = fs.readFileSync(file, "utf8");
+  const { size, mtimeMs } = fs.statSync(path.join(uiDir, "vendor/babel.min.js"));
+  const key = crypto.createHash("sha1")
+    .update(JSON.stringify([file, size, mtimeMs, PAGE_BABEL_OPTIONS])).update(source).digest("hex");
+  const base = `${path.basename(file)}-`;
+  const hit = path.join(CACHE_DIR, `${base}${key}.js`);
+  if (fs.existsSync(hit)) return fs.readFileSync(hit, "utf8");
+  const { code } = loadBabel().transform(source, { ...PAGE_BABEL_OPTIONS, filename: file });
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  fs.readdirSync(CACHE_DIR).filter((f) => f.startsWith(base))
+    .forEach((f) => fs.rmSync(path.join(CACHE_DIR, f), { force: true }));
+  fs.writeFileSync(`${hit}.${process.pid}`, code);
+  fs.renameSync(`${hit}.${process.pid}`, hit);
+  return code;
+}
+
+//----- One page's globals: the vendored libraries, then the scripts in page order, each .jsx
+//      in its own function scope as in the page -----//
 function loadPage({ withApp, prepare }) {
   const sandbox = { console, setImmediate };
   sandbox.window = sandbox.self = sandbox;
@@ -45,22 +64,20 @@ function loadPage({ withApp, prepare }) {
     const file = path.join(uiDir, rel);
     vm.runInContext(fs.readFileSync(file, "utf8"), sandbox, { filename: file });
   };
+  const loadBabel = () => sandbox.Babel || (run("vendor/babel.min.js"), sandbox.Babel);
   const runJsx = (rel) => {
     const file = path.join(uiDir, rel);
-    const { code } = sandbox.Babel.transform(fs.readFileSync(file, "utf8"),
-                                             { ...PAGE_BABEL_OPTIONS, filename: file });
-    vm.runInContext(`(function () {\n${code}\n})();`, sandbox, { filename: file });
+    vm.runInContext(`(function () {\n${transpile(file, loadBabel)}\n})();`, sandbox, { filename: file });
   };
   run("vendor/react.production.min.js");
-  run("vendor/babel.min.js");
   if (prepare) prepare(sandbox);
   ["src/data.js", "src/yaml.js", "src/config.js"].forEach(run);
   ["src/components.jsx", "src/sections.jsx"].concat(withApp ? ["src/app.jsx"] : []).forEach(runJsx);
   return sandbox;
 }
 
-//----- Every element in a tree, depth first. Descends into `children` and into any prop
-//      holding elements (Subcard's `right`), but never calls a function component -----//
+//----- Every element in a tree, depth first, through any element-valued prop; never calls a
+//      component -----//
 function elements(node, out = []) {
   if (Array.isArray(node)) { node.forEach((n) => elements(n, out)); return out; }
   if (!node || typeof node !== "object" || !node.props) return out;
@@ -79,15 +96,16 @@ function text(node) {
     .map(([, v]) => text(v)).join("");
 }
 
-//----- "field": render one section, type into one NullableField's inputs (re-rendering
-//      between keystrokes, as React would), and report what it rendered and what Save writes -----//
+//----- "field": type into one field of a section, re-rendering between keystrokes, and report
+//      what it rendered and what Save writes -----//
 function runField(sandbox) {
   let cfg = sandbox.hydrateConfig(input.raw);
   const render = () => sandbox[input.section]({ cfg, setCfg: (next) => { cfg = next; } });
   const field = () => {
-    const el = elements(render()).find((e) => e.type === sandbox.NullableField
-                                             && e.props.name === input.field);
-    if (!el) throw new Error(`no NullableField named ${input.field} in ${input.section}`);
+    const el = elements(render()).find((e) =>
+      (e.type === sandbox.NullableField && e.props.name === input.field)
+      || (e.type === sandbox.NumberSubcard && e.props.label === input.field));
+    if (!el) throw new Error(`no NullableField or NumberSubcard named ${input.field} in ${input.section}`);
     return el;
   };
   const inputs = () => elements(field().type(field().props)).filter((e) => e.type === "input");
@@ -106,8 +124,7 @@ function runField(sandbox) {
   };
 }
 
-//----- Just enough of React's hooks for App: one slot per call site, effects run after
-//      each render when their deps change. Re-rendering is explicit (see runApp) -----//
+//----- Just enough of React's hooks for App; effects run after each explicit render -----//
 function hooksRuntime(sandbox) {
   const slots = [];
   let cursor = 0;
@@ -149,21 +166,22 @@ function hooksRuntime(sandbox) {
   };
 }
 
-//----- "app": mount App over a mocked pywebview bridge, play the actions, and report every
-//      write the bridge saw plus the final screen text -----//
+//----- "app": mount App over a mocked bridge, play the actions, report writes and screen -----//
 async function runApp() {
   const calls = { load: 0, save: [], run: [] };
   const loads = (input.loads || []).slice();
+  const answer = (next) => {
+    if (next && next.__pending__) return new Promise(() => {});
+    if (next && next.__throw__) return Promise.reject(new Error(next.__throw__));
+    return Promise.resolve(JSON.parse(JSON.stringify(next)));
+  };
   const api = {
     load_config: () => {
       calls.load += 1;
-      const next = loads.length ? loads.shift() : {};
-      if (next && next.__pending__) return new Promise(() => {});
-      if (next && next.__throw__) return Promise.reject(new Error(next.__throw__));
-      return Promise.resolve(JSON.parse(JSON.stringify(next)));
+      return answer(loads.length ? loads.shift() : {});
     },
     save_config: (obj) => { calls.save.push(obj); return Promise.resolve({ ok: true, path: "Config/config.yaml" }); },
-    run_pipeline: (obj) => { calls.run.push(obj); return Promise.resolve({ ok: true, pid: 1 }); },
+    run_pipeline: (obj) => { calls.run.push(obj); return answer(input.run || { ok: true, pid: 1 }); },
   };
 
   let mounted = null;
@@ -211,13 +229,23 @@ async function runApp() {
     } else throw new Error(`unknown action ${action}`);
     tree = await step();
   }
-  return { loadCalls: calls.load, saveCalls: calls.save, runCalls: calls.run, text: text(tree) };
+  // ActionsBar holds no hooks, so it can be rendered on its own to read its status line.
+  const bar = elements(tree).find((e) => e.type === sandbox.ActionsBar);
+  const barTree = bar.type(bar.props);
+  const runButton = elements(barTree).find((e) => e.type === "button" && e.props.className === "btn primary");
+  const overlay = elements(tree).find((e) => e.type === sandbox.RunOverlay);
+  return { loadCalls: calls.load, saveCalls: calls.save, runCalls: calls.run, text: text(tree),
+           barText: text(barTree), runDisabled: !!runButton.props.disabled,
+           runStatus: overlay ? overlay.props.status : null };
 }
 
 (async () => {
   let result;
   if (input.scenario === "field") result = runField(loadPage({ withApp: false }));
   else if (input.scenario === "app") result = await runApp();
+  else if (input.scenario === "highlight") {
+    result = { html: loadPage({ withApp: false }).highlightYAML(input.text) };
+  }
   else throw new Error(`unknown scenario ${input.scenario}`);
   process.stdout.write(JSON.stringify(result));
 })().catch((err) => {

@@ -1,14 +1,5 @@
-"""PyWebView launcher for the Novum Pipeline config editor.
-
-Loads ``UI/Novum Pipeline.html`` in a native window and bridges it to the local
-filesystem via an ``API`` instance exposed as ``window.pywebview.api`` on the JS
-side (file pickers, config save, and the pipeline run/poll/cancel lifecycle).
-See the README for env setup; run with ``python UI/launcher.py``.
-
-``run_pipeline`` records the live ``Popen`` so the UI can poll ``pipeline_status``
-and call ``cancel_pipeline``; Snakemake's ``.snakemake/locks/`` still guards against
-overlapping runs. Subprocess output is written to ``Data/Results/.pipeline.log``,
-which ``pipeline_status`` tails back into the UI on a non-clean exit.
+"""PyWebView launcher for the Novum Pipeline config editor: shows ``UI/Novum Pipeline.html`` and
+exposes ``API`` to it as ``window.pywebview.api``. Run with ``python UI/launcher.py``.
 """
 from __future__ import annotations
 
@@ -19,18 +10,16 @@ import time
 from pathlib import Path
 from threading import Lock, Timer
 
-# Qt high-DPI: must be set before pywebview imports PyQt5/QtWebEngine.
-# QtWebEngine on WSLg ignores --force-device-scale-factor, so page scaling is
-# handled in CSS (`html { zoom: ... }` in UI/src/tokens.css) instead.
+# Set before pywebview imports Qt. WSLg ignores Qt's scale factor, so tokens.css zooms the page.
 os.environ.setdefault("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
-# WSLg has no GPU passthrough; skip Chromium's GPU init to silence the
-# transient `GpuChannelMsg_CreateCommandBuffer` error before fallback.
+# WSLg has no GPU passthrough: skip Chromium's GPU init and the error it logs.
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --log-level=3")
 
 import webview
 
-from config_io import load_config as _load_config, save_config as _save_config
+from config_io import (load_config as _load_config, render_config as _render_config,
+                       save_config as _save_config)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,28 +30,43 @@ HTML_PATH = ROOT / "UI" / "Novum Pipeline.html"
 LOG_PATH = ROOT / "Data" / "Results" / ".pipeline.log"
 
 
-#----- Lists files in `directory` as {name, path} dicts the React file pickers consume. The
-#      path is spelled relative to ROOT, in POSIX form, because it is what lands in
-#      config.yaml — deriving it here keeps it from drifting from `directory` -----#
+#----- {name, path} per file in `directory`, the path spelled as a Browse pick spells it -----#
 def _list_dir(directory: Path) -> list[dict]:
     if not directory.is_dir():
         return []
-    prefix = directory.relative_to(ROOT).as_posix()
-    return [{"name": entry.name, "path": f"{prefix}/{entry.name}"}
+    return [{"name": entry.name, "path": _config_path(entry, folder=False)}
             for entry in sorted(directory.iterdir(), key=lambda p: p.name)
             if entry.is_file()]
 
 
-#----- The object exposed to JS as `window.pywebview.api`. Every public method here is
-#      callable from the React side; `_lock` serialises the run-state mutations, which the
-#      1 Hz status poll and the user's Cancel can otherwise reach concurrently -----#
+#----- Where a file dialog opens: the nearest existing folder at or above `current` -----#
+def _dialog_start(current: str) -> Path:
+    p = Path(current) if current else ROOT
+    p = p if p.is_absolute() else ROOT / p
+    while not p.is_dir() and p != p.parent:
+        p = p.parent
+    return p if p.is_dir() else ROOT
+
+
+#----- A picked path as config.yaml spells it: POSIX, ROOT-relative inside the repo, and with a
+#      trailing "/" for folders -----#
+def _config_path(picked: str | Path, folder: bool) -> str:
+    p = Path(picked).resolve()
+    try:
+        text = p.relative_to(ROOT).as_posix()
+    except ValueError:
+        text = p.as_posix()
+    return text.rstrip("/") + "/" if folder and text != "." else text
+
+
+#----- Exposed to JS as `window.pywebview.api`. `_lock` serialises the run state, which the
+#      status poll and Cancel can reach at the same time -----#
 class API:
     def __init__(self) -> None:
         self._lock = Lock()
         self._set_run(None)
 
-    #----- The whole run state, set in one place: idle when `proc` is None, otherwise a fresh run
-    #      with the clock started. `_finished_at` doubles as the "already harvested" latch -----#
+    #----- Sets the whole run state: idle when `proc` is None, else a fresh run -----#
     def _set_run(self, proc: "subprocess.Popen | None") -> None:
         self._proc = proc
         self._started_at: float | None = time.time() if proc else None
@@ -77,6 +81,16 @@ class API:
     def list_targets(self) -> list[dict]:
         return _list_dir(TARGETS_DIR)
 
+    #----- Native dialog for a "file" or a "folder"; {"ok": False} when the user cancels -----#
+    def pick_path(self, kind: str, current: str = "") -> dict:
+        folder = kind == "folder"
+        dialog = webview.FileDialog.FOLDER if folder else webview.FileDialog.OPEN
+        picked = webview.windows[0].create_file_dialog(
+            dialog, directory=str(_dialog_start(current)))
+        if not picked:
+            return {"ok": False}
+        return {"ok": True, "path": _config_path(picked[0], folder)}
+
     #----- config load and save -----#
 
     def load_config(self) -> dict:
@@ -89,15 +103,20 @@ class API:
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
 
+    #----- The text Save would write, for the YAML panel; writes nothing -----#
+    def preview_config(self, config: dict) -> dict:
+        try:
+            return {"ok": True, "text": _render_config(CONFIG_PATH, config)[0]}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
     #----- pipeline lifecycle -----#
 
     #----- A run is live only while a process exists AND has not exited -----#
     def _is_running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    #----- Last `max_lines` of the run log, so a failure can be read in-app. Only the final
-    #      `max_bytes` are read, so a long run's log is never slurped whole; the line slice
-    #      drops the leading partial line -----#
+    #----- Last `max_lines` of the run log, reading only its final `max_bytes` -----#
     @staticmethod
     def _read_log_tail(max_lines: int = 80, max_bytes: int = 65536) -> str:
         try:
@@ -125,7 +144,7 @@ class API:
             self._set_run(None)
             try:
                 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-                # The child gets its own copy of the fd, so the parent's closes at launch.
+                # The child keeps its own copy of the fd.
                 with LOG_PATH.open("w") as log:
                     proc = subprocess.Popen(
                         ["snakemake", "--use-conda", "--cores", "all"],
@@ -135,6 +154,8 @@ class API:
                     )
             except FileNotFoundError as exc:
                 return {"ok": False, "error": f"snakemake not found on PATH ({exc})"}
+            except OSError as exc:
+                return {"ok": False, "error": f"could not start snakemake ({exc})"}
             self._set_run(proc)
             return {
                 "ok": True,
@@ -142,8 +163,7 @@ class API:
                 "log_path": str(LOG_PATH),
             }
 
-    #----- Polled ~1/s by the UI while a run is alive; terminal states stay sticky until
-    #      acknowledge_pipeline, so a fast finish cannot slip between two polls -----#
+    #----- Polled ~1/s by the UI. A finished state stays until acknowledge_pipeline -----#
     def pipeline_status(self) -> dict:
         with self._lock:
             if self._proc is None:
@@ -168,13 +188,11 @@ class API:
                 "elapsed": self._finished_at - self._started_at,
                 "log_path": str(LOG_PATH),
             }
-            # Surface the trace in-app for non-clean exits; success stays terse.
             if state in ("failed", "cancelled"):
                 result["log_tail"] = self._read_log_tail()
             return result
 
-    #----- SIGTERM the run; `_cancelled` is what makes the exit read as "cancelled" rather
-    #      than "failed" when the status is next polled -----#
+    #----- SIGTERM the run; `_cancelled` makes its exit read as cancelled, not failed -----#
     def cancel_pipeline(self) -> dict:
         with self._lock:
             if not self._is_running():
@@ -197,20 +215,17 @@ class API:
 
 #----- Builds the PyWebView window, wires the min-width snap-back, and starts the Qt loop -----#
 def main() -> None:
-    # Width floor only: the cards break at ~768 CSS px, so this is 768 x --ui-zoom
-    # (tokens.css). Retune it whenever --ui-zoom changes.
-    min_w = 960
+    min_w = 960                     # the cards break at ~768 CSS px: 768 x --ui-zoom (tokens.css)
+    api = API()
     window = webview.create_window(
         "Novum Pipeline",
         str(HTML_PATH),
-        js_api=API(),
+        js_api=api,
         width=1280,
         height=820,
         min_size=(min_w, 1),
     )
-
-    #----- Snaps sub-floor widths back to min_w, debounced: resizing mid-drag makes the
-    #      window drift in the pull direction -----#
+    #----- Snaps widths below min_w back, debounced: a resize mid-drag makes the window drift -----#
     timer: Timer | None = None
 
     def _snap_back(width, _height, *_args) -> None:
@@ -223,9 +238,7 @@ def main() -> None:
             return
 
         def _fire() -> None:
-            # Read the live size at fire time so we restore the user's current
-            # height, not the (possibly stale) height when the timer was armed.
-            try:
+            try:                    # the live size: the height may have changed since
                 w = window.width
                 h = window.height
             except Exception as exc:
@@ -244,10 +257,12 @@ def main() -> None:
 
     window.events.resized += _snap_back
 
-    # Qt, because GTK needs a system PyGObject conda envs can't see. private_mode=False keeps
-    # localStorage (the theme toggle) and the code caches across launches. debug=True opens
-    # DevTools.
-    webview.start(gui="qt", debug=False, private_mode=False)
+    # Qt: GTK needs a system PyGObject that conda cannot see. private_mode=False keeps the theme
+    # across launches. start() returns on window close; a run left live would hold Snakemake's lock.
+    try:
+        webview.start(gui="qt", debug=False, private_mode=False)
+    finally:
+        api.cancel_pipeline()
 
 
 if __name__ == "__main__":

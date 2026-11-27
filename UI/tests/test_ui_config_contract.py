@@ -1,27 +1,11 @@
-"""Guards the UI's hand-maintained mirrors of the Python/YAML config surface.
-
-Three invariants:
-
-1. INTARNA_BLOCKS key order is the order safe_dump(sort_keys=False) writes back to
-   Config/config.yaml, so the two must not drift — and every key rendered from a block must
-   exist in INITIAL_CONFIG or hydrate throws.
-2. The JS constants whose comments claim to mirror _intarna_config.py really do. There is no
-   shared runtime (plain <script> tags, no Node build), so the duplication is unavoidable;
-   its drifting silently is not.
-3. The rnacalibrate block round-trips through the REAL hydrateConfig -> configToObject pair.
-   F1 broke this: the emit line, the hydrate line, and INITIAL_CONFIG's default can each go
-   missing independently, and only executing the real JS catches all three.
-4. What the form and App actually do with a value — a typed float, a failed load — read off
-   the real .jsx, transpiled by the vendored Babel.
-
-Most of this file bracket-matches data.js/config.js rather than running a JS engine — they
-are plain `window.X = {...}` assignments and the repo has no Node *build* dependency. The
-round-trip and component tests are the exception: they shell out to `node` (see
-_js_roundtrip.js and _jsx_harness.js), because comparing source text cannot catch a
-behavioural break.
+"""Guards the UI's mirrors of the Python/YAML config surface: block key order matches
+config.yaml, JS constants match the Python ones, every key survives the real hydrateConfig ->
+configToObject round trip, and the real .jsx stores what is typed. Most checks read the JS
+source; the round-trip and component tests run it under `node`.
 """
 
 from __future__ import annotations
+import html
 import json
 import re
 import shutil
@@ -43,9 +27,7 @@ JS_ROUNDTRIP_HARNESS = Path(__file__).resolve().parent / "_js_roundtrip.js"
 JSX_HARNESS = Path(__file__).resolve().parent / "_jsx_harness.js"
 needs_node = pytest.mark.skipif(NODE is None, reason="node not found on PATH")
 
-# Every intarna sub-block that is both a UI block and a nested mapping in config.yaml.
-# `top` is excluded here — its keys live at the intarna level, so it has its own pair of
-# tests below rather than a nested mapping to compare against.
+# The intarna sub-blocks nested in config.yaml; `top` sits at the intarna level, tested apart.
 BLOCKS = ["helix", "seed", "accessibility", "output"]
 
 def _shipped_config():
@@ -80,7 +62,8 @@ def _assignment_body(name, open_ch="[", close_ch="]"):
     return _body_at(source, match.end() - 1, open_ch, close_ch)
 
 
-#----- Body of a `<name>: { … }` / `[ … ]` entry nested in an already-extracted body. Scoped rather than searched from the file start because INITIAL_CONFIG's top-level `seed:` would otherwise shadow `intarna.seed` -----#
+#----- Body of a `<name>: { … }` / `[ … ]` entry inside an extracted body. Scoped, because
+#      INITIAL_CONFIG's top-level `seed:` would shadow `intarna.seed` -----#
 def _nested_body(container, name, open_ch, close_ch):
     match = re.search(rf"\b{re.escape(name)}:\s*{re.escape(open_ch)}", container)
     assert match, f"could not locate {name}"
@@ -93,8 +76,7 @@ def _intarna_initial_config():
 
 def _block_entries(name, table="INTARNA_BLOCKS"):
     body = _nested_body(_assignment_body(table, "{", "}"), name, "[", "]")
-    # Kind letter is \w, not [npvc]: an entry with a drifted kind must still be picked up, or
-    # the order assertion could pass against a block that has actually diverged.
+    # \w, not [npvc]: an entry with a drifted kind must still be found.
     return re.findall(r'\["([a-z_]+)",\s*"(\w+)"\]', body)
 
 
@@ -119,9 +101,7 @@ def test_ui_block_order_matches_config_yaml(block):
 
 @pytest.mark.parametrize("block", BLOCKS)
 def test_initial_config_has_every_editable_block_key(block):
-    # Guards UI/src/config.js (`state[k].value`): a key in INTARNA_BLOCKS but missing from
-    # INITIAL_CONFIG throws during hydrate, producing a blank UI on launch. Kind "c" is
-    # exempt — a constant config.js deliberately never hydrates back.
+    # A key missing from INITIAL_CONFIG throws in hydrate and blanks the UI; "c" is never read.
     editable = [key for key, kind in _block_entries(block) if kind != "c"]
     missing = [k for k in editable if k not in _initial_config_keys(block)]
     assert not missing, (
@@ -131,8 +111,7 @@ def test_initial_config_has_every_editable_block_key(block):
 
 
 def test_ui_top_block_matches_config_yaml_scalars():
-    # configToObject rebuilds obj.intarna wholesale from INTARNA_BLOCKS and save_config dumps
-    # it over the file, so an intarna-level key missing here is silently DELETED on save.
+    # Save rebuilds obj.intarna from INTARNA_BLOCKS, so a key missing here is deleted on save.
     cfg = _shipped_config()
     scalars = [key for key, value in cfg["intarna"].items()
                if not isinstance(value, dict)]
@@ -141,18 +120,13 @@ def test_ui_top_block_matches_config_yaml_scalars():
 
 @pytest.mark.parametrize("block", ["rnacalibrate", "rnahybrid"])
 def test_config_block_matches_config_yaml(block):
-    # These sections used to be hand-listed key-by-key in BOTH directions of config.js, so a
-    # key present on disk but missing from the emit list was DELETED on the first save —
-    # exactly how `rng_seed` went missing (F1), after which the next UI-launched run went
-    # unpinned with no error or warning. They are table-driven now, so one assertion per
-    # section covers both directions: config.js walks CONFIG_BLOCKS to emit AND to hydrate.
+    # A key on disk but missing from CONFIG_BLOCKS is deleted on save, as rng_seed once was (F1).
     cfg = _shipped_config()
     assert _block_keys(block, "CONFIG_BLOCKS") == list(cfg[block].keys())
 
 
 def test_shared_block_matches_config_yaml_top_level():
-    # `shared` emits at the top level rather than into a mapping of its own, so assert the
-    # keys sit contiguously and in order where configToObject writes them (after `threads`).
+    # `shared` is written at the top level: after `threads`, contiguous and in order.
     cfg = _shipped_config()
     top = list(cfg.keys())
     keys = _block_keys("shared", "CONFIG_BLOCKS")
@@ -161,8 +135,7 @@ def test_shared_block_matches_config_yaml_top_level():
 
 
 def _run_js_roundtrip(raw):
-    # Hydrates then re-emits `raw` through the real hydrateConfig -> configToObject pair
-    # (see _js_roundtrip.js). Returns the harness's {"hydrated": ..., "obj": ...} dict.
+    # `raw` through the real hydrateConfig -> configToObject pair (_js_roundtrip.js).
     result = subprocess.run(
         [NODE, str(JS_ROUNDTRIP_HARNESS),
          str(ROOT / "UI" / "src" / "data.js"), str(ROOT / "UI" / "src" / "config.js")],
@@ -177,12 +150,8 @@ def _run_js_roundtrip(raw):
 @needs_node
 @pytest.mark.parametrize("rng_seed", [1, 0, None])
 def test_rnacalibrate_block_round_trips_through_the_real_js(rng_seed):
-    # Catches the three breaks the emit-direction test above cannot: a missing hydrate line
-    # (F1 verbatim — the disk value falls back to the INITIAL_CONFIG default and re-saves as
-    # it), emitting the raw {set, value} object unwrapped, and the key vanishing from
-    # INITIAL_CONFIG (hydrateConfig throws, blanking the UI).
-    # All three params matter: null means "don't pin" not "unset", 0 guards falsy-collapse,
-    # and null alone cannot detect a deleted hydrate line (its fallback emits null too).
+    # A lost hydrate line (F1), an unwrapped {set, value}, a key gone from INITIAL_CONFIG.
+    # 0 guards a falsy collapse; null alone would pass a lost hydrate line (its fallback is null).
     cfg = _shipped_config()
     cfg["rnacalibrate"]["rng_seed"] = rng_seed
     out = _run_js_roundtrip(cfg)
@@ -192,18 +161,15 @@ def test_rnacalibrate_block_round_trips_through_the_real_js(rng_seed):
 @needs_node
 @pytest.mark.parametrize("anchors", ["80,200,500,1200", None])
 def test_length_anchors_null_survives_the_round_trip(anchors):
-    # null is meaningful — it turns the ladder off and restores the pre-branch whole-file
-    # fit — so the serializer must not read it as "absent" and re-emit the INITIAL_CONFIG
-    # default. The OFF_DEFAULT test below never passes None, so only this case catches it.
+    # null turns the ladder off (one whole-file fit), so it must not read as "absent".
     cfg = _shipped_config()
     cfg["rnacalibrate"]["length_anchors"] = anchors
     out = _run_js_roundtrip(cfg)
     assert out["obj"]["rnacalibrate"]["length_anchors"] == anchors
 
 
-# Every key shifted OFF its INITIAL_CONFIG default. A round trip that only used shipped
-# values would pass even with the hydrate side deleted, because the default it falls back
-# to is the value being compared — the blind spot that made F1 survive its own test.
+# Every key moved OFF its INITIAL_CONFIG default: with shipped values, a lost hydrate line
+# would fall back to the very value compared, which is how F1 survived its own test.
 OFF_DEFAULT = {
     "rnacalibrate": {"calibration_variant": "both", "k": 4321, "max_target_length": 12345,
                      "randomize_targets": False, "rng_seed": 99,
@@ -217,8 +183,7 @@ OFF_DEFAULT = {
 @pytest.mark.parametrize("block", sorted(OFF_DEFAULT))
 def test_config_blocks_round_trip_off_default_values(block):
     cfg = _shipped_config()
-    # rnahybrid.distribution is forced null when calibration alone runs, so read it with
-    # calibration off — otherwise the writer legitimately drops the value under test.
+    # Calibration off: when it runs alone, rnahybrid.distribution is written as null.
     cfg["rnacalibrate"]["calibration_variant"] = "off"
     cfg[block].update(OFF_DEFAULT[block])
     out = _run_js_roundtrip(cfg)
@@ -226,7 +191,7 @@ def test_config_blocks_round_trip_off_default_values(block):
 
 
 def _run_jsx(payload):
-    # One scenario of _jsx_harness.js against the shipped UI/ tree; returns its JSON result.
+    # One _jsx_harness.js scenario against the shipped UI/ tree.
     result = subprocess.run(
         [NODE, str(JSX_HARNESS), str(ROOT / "UI")],
         input=json.dumps(payload), capture_output=True, text=True,
@@ -244,8 +209,7 @@ def _type_into(section, field, raw, typed):
 
 @needs_node
 def test_distribution_pair_keeps_float_xi_theta():
-    # -d takes the Gumbel location and scale, both floats. The pair inputs once ran
-    # parseInt, so typing theta 0.29 stored 0 and Save wrote `-d 1,0`.
+    # -d takes two floats; parseInt once turned theta 0.29 into 0 and Save wrote `-d 1,0`.
     cfg = _shipped_config()
     cfg["rnacalibrate"]["calibration_variant"] = "off"
     cfg["rnahybrid"]["distribution"] = "3,4"
@@ -282,8 +246,7 @@ def test_seed_pair_stays_integer():
     ("on", None), ("both", "1.85,0.29"), ("off", "1.85,0.29"),
 ])
 def test_distribution_is_dropped_only_when_calibration_alone_runs(variant, written):
-    # Under "both" the wo_calibration arm still runs RNAhybrid on the static distribution
-    # (or species), so nulling it there silently swapped that arm onto the species model.
+    # Under "both" the wo_calibration arm still runs on the static distribution.
     cfg = _shipped_config()
     cfg["rnacalibrate"]["calibration_variant"] = variant
     cfg["rnahybrid"]["distribution"] = "1.85,0.29"
@@ -313,8 +276,7 @@ def test_optional_param_count_includes_distribution_under_both():
     assert totals["both"] == totals["on"] + 1
 
 
-# What a failed load_config looks like from the JS side: config_io's parse-error and
-# missing/unreadable/empty results, a bridge that rejects, and one that never answers.
+# Failed loads: a parse error, a missing or empty file, a rejecting bridge, a silent one.
 FAILED_LOADS = {
     "parse_error": {"__error__": "mapping values are not allowed here"},
     "empty": {},
@@ -326,8 +288,7 @@ FAILED_LOADS = {
 @needs_node
 @pytest.mark.parametrize("load", FAILED_LOADS.values(), ids=FAILED_LOADS.keys())
 def test_app_never_writes_defaults_over_an_unloaded_config(load):
-    # Save and Run both rebuild config.yaml whole from form state. Before a load succeeds
-    # that state is INITIAL_CONFIG, so writing it would wipe queries/targets and tuning.
+    # Before a load succeeds the form holds INITIAL_CONFIG; writing it would wipe the file.
     out = _run_jsx({"scenario": "app", "loads": [load], "actions": ["save", "run"]})
     assert out["saveCalls"] == []
     assert out["runCalls"] == []
@@ -362,8 +323,7 @@ def test_reload_after_a_failed_load_unblocks_writes():
 
 @needs_node
 def test_app_loads_when_the_bridge_methods_arrive_after_mount():
-    # pywebview injects `api: {}` and its methods in two run_js calls. Mounting between them
-    # must still load on pywebviewready, or writes stay blocked with no banner to reload from.
+    # pywebview fills `api: {}` in a second step; mounted between them, App must still load.
     cfg = _shipped_config()
     out = _run_jsx({"scenario": "app", "bridge": "late", "loads": [cfg], "actions": ["save"]})
     assert out["loadCalls"] == 1
@@ -371,8 +331,7 @@ def test_app_loads_when_the_bridge_methods_arrive_after_mount():
 
 
 def test_shipped_length_anchors_are_the_validated_ladder():
-    # Seven cells, six fits: anchors above FIT_CEILING_NT are declared so the long tail
-    # gets its own cell, then extrapolated rather than fitted.
+    # Seven cells, six fits: anchors above FIT_CEILING_NT are extrapolated, not fitted.
     import _rnacalibrate_config as rcc
     cfg = _shipped_config()
     anchors = rcc.parse_anchors(cfg["rnacalibrate"]["length_anchors"])
@@ -381,8 +340,7 @@ def test_shipped_length_anchors_are_the_validated_ladder():
 
 
 def test_initial_config_has_every_top_block_key():
-    # Same hydrate guard as the per-block test, for the keys that sit at the intarna level.
-    # Four spaces is that level exactly: nested blocks indent their own keys further.
+    # The per-block hydrate guard for intarna-level keys (indented exactly four spaces).
     keys = re.findall(r"(?m)^\s{4}(\w+):", _intarna_initial_config())
     missing = [key for key, kind in _block_entries("top") if kind != "c" and key not in keys]
     assert not missing, f"INITIAL_CONFIG.intarna is missing: {missing}"
@@ -396,16 +354,14 @@ def test_per_side_accessibility_keys_are_present():
 
 
 def test_js_accessibility_conflicts_mirror_python():
-    # data.js's copy drives the UI's live "IntaRNA will abort" note. A pair added on the
-    # Python side alone leaves the UI silent about a config that is still fatal.
+    # data.js's copy drives the "IntaRNA will abort" note, so it must match the fatal check.
     body = _assignment_body("ACCESSIBILITY_WINDOW_CONFLICTS")
     js_pairs = [tuple(p) for p in re.findall(r'\["(\w+)",\s*"(\w+)"\]', body)]
     assert js_pairs == list(_intarna_config.ACCESSIBILITY_WINDOW_CONFLICTS)
 
 
 def test_js_accessibility_sides_cover_the_python_flag_table():
-    # The --qAccW/--qAccL/--tAccW/--tAccL labels the per-side fields display must name the
-    # flags intarna.py actually emits for those keys.
+    # The per-side labels must name the flags intarna.py emits for those keys.
     body = _assignment_body("ACCESSIBILITY_SIDES")
     flag_for = dict(_intarna_config.ACCESSIBILITY_WINDOW_FLAGS)
     sides = re.findall(
@@ -425,10 +381,8 @@ def test_js_energy_sets_mirror_python():
 
 
 def test_js_output_columns_default_matches_config_yaml():
-    # config.js emits this constant for `intarna.output.columns` on every save and never
-    # hydrates the on-disk value back (kind "c"), so the UI silently REWRITES whatever is in
-    # the file. Downstream readers — tidy_intarna's required columns, enhance_intarna's seed
-    # columns — depend on that list, so the two must agree or the first save breaks the arm.
+    # Save always writes this constant over the file's columns, which the tidy and enhance
+    # steps depend on.
     match = re.search(r'INTARNA_OUTPUT_COLUMNS_DEFAULT\s*=\s*\n?\s*"([^"]+)"', _data_js_source())
     assert match, "could not locate INTARNA_OUTPUT_COLUMNS_DEFAULT in data.js"
     cfg = _shipped_config()
@@ -441,10 +395,241 @@ def test_js_default_helix_max_bp_mirrors_python():
     assert int(match.group(1)) == _intarna_config.INTARNA_DEFAULT_HELIX_MAX_BP
 
 
-def test_js_default_length_anchors_mirror_python():
-    # INITIAL_CONFIG is what a config file missing the key gets saved with, so this literal
-    # is a third spelling of the ladder beside the Python constant and config.yaml.
-    match = re.search(r"length_anchors:\s*\"([0-9,]+)\"", _data_js_source())
-    assert match, "could not locate length_anchors in data.js INITIAL_CONFIG"
+def test_js_recommended_length_anchors_mirror_python():
+    # The form's recommended ladder, a third copy beside the Python constant and config.yaml.
+    match = re.search(r'RECOMMENDED_LENGTH_ANCHORS\s*=\s*"([0-9,]+)"', _data_js_source())
+    assert match, "could not locate RECOMMENDED_LENGTH_ANCHORS in data.js"
     assert match.group(1) == ",".join(
         str(a) for a in _rnacalibrate_config.DEFAULT_LENGTH_ANCHORS)
+
+
+def test_js_default_search_depth_mirrors_python():
+    # The AUTO (…) tag and the placeholder name the floor a null search depth falls back to.
+    match = re.search(r"INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH\s*=\s*(\d+)", _data_js_source())
+    assert match, "could not locate INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH in data.js"
+    assert int(match.group(1)) == _intarna_config.INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH
+
+
+#----- The pipeline's value for a key a config leaves out; `opt()` keys read null the same -----#
+def _resolves_to(written, default, null_is_default):
+    return written == default or (null_is_default and written is None)
+
+
+PIPELINE_DEFAULTS = [
+    # (path, default, null_is_default)  source
+    (("threads",), 1, True),                                  # Snakefile opt(config, "threads", 1)
+    (("max_suboptimal_hits",), None, False),                  # Snakefile .get
+    (("seed",), None, False),                                 # Snakefile .get
+    (("rnacalibrate", "calibration_variant"), "both", False),  # Snakefile variants_for
+    (("rnacalibrate", "k"), 10000, True),                     # Snakefile opt
+    (("rnacalibrate", "max_target_length"), 50000, True),     # Snakefile opt
+    (("rnacalibrate", "randomize_targets"), False, True),     # Snakefile opt
+    (("rnacalibrate", "rng_seed"), None, False),              # Snakefile .get
+    (("rnacalibrate", "length_anchors"), None, False),        # Snakefile .get: one whole-file null
+    (("rnahybrid", "species"), "3utr_human", False),          # Snakefile .get default
+    (("rnahybrid", "max_hybrid_energy"), None, False),        # no -e cutoff
+    (("rnahybrid", "pvalue_threshold"), None, False),
+    (("rnahybrid", "distribution"), None, False),
+    (("intarna", "accessibility_variant"), "both", False),    # Snakefile variants_for
+    (("intarna", "prediction_mode"), "H", True),              # intarna.py opt
+    (("intarna", "model"), _intarna_config.INTARNA_DEFAULT_MODEL, True),
+    (("intarna", "energy_set"), _intarna_config.INTARNA_DEFAULT_ENERGY_SET, True),
+    (("intarna", "max_hybrid_energy"), None, False),          # no E_hybrid gate
+    (("intarna", "accessibility_search_depth"),
+     _intarna_config.INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH, True),
+    (("intarna", "max_interaction_length"), 0, True),         # intarna.py opt
+    (("intarna", "max_loop_size"), 10, True),                 # intarna.py opt
+    (("intarna", "output", "overlap"), "B", True),            # intarna.py opt
+    (("plots", "type"), None, False),                         # Snakefile: plots disabled
+    (("plots", "basesize"), 12, True),                        # Snakefile opt
+    (("plots", "pvalue_threshold"), None, False),             # build_plots.R: no cutoff
+    (("plots", "per_mirna_top_n"), 12, True),                 # Snakefile opt
+]
+
+
+@needs_node
+def test_missing_keys_save_as_the_pipeline_defaults():
+    # Save writes INITIAL_CONFIG for a missing key, so it must be the pipeline's own default.
+    obj = _run_js_roundtrip({"queries": {"s": "q.fa"}, "targets": {"s": "t.fna"}})["obj"]
+    wrong = []
+    for path, default, null_is_default in PIPELINE_DEFAULTS:
+        written = obj
+        for key in path:
+            written = written[key]
+        if not _resolves_to(written, default, null_is_default):
+            wrong.append((".".join(path), written, default))
+    assert not wrong, f"fallback differs from the pipeline default: {wrong}"
+    assert obj["results_dir"].rstrip("/") == "Data/Results"  # Snakefile opt + rstrip
+    # Every other nullable/bool key of the nested IntaRNA blocks: unset means no flag at all.
+    for block in ("helix", "seed", "accessibility"):
+        assert all(v in (None, False) for v in obj["intarna"][block].values()), block
+    for key in ("max_delta_energy", "min_unpaired_probability",
+                "forbid_lonely_pairs", "forbid_gu_at_ends"):
+        assert obj["intarna"]["output"][key] in (None, False), key
+
+
+#----- Snakefile variants_for + _preferred_variant, restated: the w_* folder when it runs -----#
+def _snakefile_layout(cal, acc):
+    dirs = {"on": lambda w, wo: [w], "off": lambda w, wo: [wo], "both": lambda w, wo: [w, wo]}
+    rh = dirs[cal]("w_calibration", "wo_calibration")
+    it = dirs[acc]("w_accessibility", "wo_accessibility")
+    return {"rnahybrid": rh, "intarna": it,
+            "consensus": ["w_calibration" if "w_calibration" in rh else "wo_calibration",
+                          "w_accessibility" if "w_accessibility" in it else "wo_accessibility"]}
+
+
+@needs_node
+@pytest.mark.parametrize("cal", ["on", "off", "both"])
+@pytest.mark.parametrize("acc", ["on", "off", "both"])
+def test_output_layout_and_consensus_mirror_the_snakefile(cal, acc):
+    cfg = _shipped_config()
+    cfg["rnacalibrate"]["calibration_variant"] = cal
+    cfg["intarna"]["accessibility_variant"] = acc
+    assert _run_js_roundtrip(cfg)["layout"] == _snakefile_layout(cal, acc)
+
+
+@needs_node
+def test_seed_target_range_takes_text():
+    # --seedTRange wants "from-to,…"; a numeric input could not hold the dash.
+    cfg = _shipped_config()
+    cfg["seed"] = "2,7"
+    cfg["intarna"]["seed"]["target_range"] = "5-9"
+    out = _type_into("IntaRNASection", "Target range", cfg, [["value", "1-20,30-40"]])
+    assert out["props"]["kind"] == "text"
+    assert out["obj"]["intarna"]["seed"]["target_range"] == "1-20,30-40"
+
+
+@needs_node
+def test_rng_seed_has_a_control():
+    cfg = _shipped_config()
+    out = _type_into("RNACalibrateSection", "RNG seed", cfg, [["value", "7"]])
+    assert out["obj"]["rnacalibrate"]["rng_seed"] == 7
+
+
+@needs_node
+def test_optional_param_count_includes_rng_seed_only_when_it_pins():
+    totals = {}
+    for randomize in (True, False):
+        cfg = _shipped_config()
+        cfg["rnacalibrate"]["randomize_targets"] = randomize
+        totals[randomize] = _run_js_roundtrip(cfg)["optional"]["total"]
+    assert totals[True] == totals[False] + 1
+
+
+@needs_node
+@pytest.mark.parametrize("threshold", [0.05, None])
+def test_plots_pvalue_threshold_null_survives_the_round_trip(threshold):
+    # null means "no cutoff" to build_plots.R, so it must not come back as a number.
+    cfg = _shipped_config()
+    cfg["plots"]["type"] = "all"
+    cfg["plots"]["pvalue_threshold"] = threshold
+    assert _run_js_roundtrip(cfg)["obj"]["plots"]["pvalue_threshold"] == threshold
+
+
+@needs_node
+def test_a_sample_key_used_twice_blocks_save_and_run():
+    # Save writes a key -> file mapping, so a repeated key loses a row; "eco " is "eco".
+    raw = {"queries": {"eco": "a.fa", "eco ": "b.fa"}, "targets": {"eco": "x.fna"}}
+    assert _run_js_roundtrip(raw)["keys"]["repeated"] == ["eco"]
+    out = _run_jsx({"scenario": "app", "loads": [raw], "actions": ["save", "run"]})
+    assert out["runDisabled"] is True
+    assert "used twice: [eco]" in out["barText"]
+    assert out["saveCalls"] == [] and out["runCalls"] == []   # neither writes one row of two
+
+
+@needs_node
+def test_matching_unique_keys_leave_the_run_enabled():
+    out = _run_jsx({"scenario": "app", "loads": [_shipped_config()], "actions": []})
+    assert out["runDisabled"] is False
+    assert "Ready" in out["barText"]
+
+
+@needs_node
+def test_legacy_single_query_is_saved_as_one_row_per_target():
+    # Unread, the legacy `query:` was saved as an empty `queries:`, which the Snakefile rejects.
+    out = _run_js_roundtrip({"query": "q.fa", "targets": {"a": "a.fna", "b": "b.fna"}})
+    assert out["obj"]["queries"] == {"a": "q.fa", "b": "q.fa"}
+    assert "query" not in out["obj"]
+
+
+@needs_node
+@pytest.mark.parametrize("section, label, path", [
+    ("SharedParamsSection", "Threads per job", ("threads",)),
+    ("RNACalibrateSection", "k (sample size)", ("rnacalibrate", "k")),
+    ("RNACalibrateSection", "Maximum target length", ("rnacalibrate", "max_target_length")),
+    ("PlotsSection", "Base font size", ("plots", "basesize")),
+    ("PlotsSection", "Top-N miRNAs", ("plots", "per_mirna_top_n")),
+])
+@pytest.mark.parametrize("typed", ["", "0", "-2"])
+def test_number_boxes_never_store_a_value_below_one(section, label, path, typed):
+    # Number("") is 0, and IntaRNA reads --threads=0 as every CPU.
+    cfg = _shipped_config()
+    out = _type_into(section, label, cfg, [["value", typed]])
+    saved, shipped = out["obj"], cfg
+    for key in path:
+        saved, shipped = saved[key], shipped[key]
+    assert saved == shipped
+
+
+@needs_node
+def test_number_box_stores_a_valid_value():
+    out = _type_into("SharedParamsSection", "Threads per job", _shipped_config(), [["value", "12"]])
+    assert out["obj"]["threads"] == 12
+
+
+@needs_node
+@pytest.mark.parametrize("section, field, path, side, typed, stored", [
+    ("SharedParamsSection", "Max suboptimal hits", ("max_suboptimal_hits",), "value", "0", 1),
+    ("SharedParamsSection", "Max suboptimal hits", ("max_suboptimal_hits",), "value", "-2", 1),
+    ("SharedParamsSection", "Seed", ("seed",), "a", "0", "1,7"),
+    ("IntaRNASection", "Accessibility search depth", ("intarna", "accessibility_search_depth"),
+     "value", "0", 1),
+    ("IntaRNASection", "Max bp", ("intarna", "helix", "max_bp"), "value", "0", 2),
+    ("IntaRNASection", "Max bp", ("intarna", "helix", "max_bp"), "value", "1", 1),  # toward "12"
+])
+def test_whole_number_boxes_bounce_what_typing_cannot_make_valid(section, field, path, side,
+                                                                  typed, stored):
+    # A cap of 0 reports nothing with exit 0: RNAhybrid -b 0, IntaRNA --outNumber=0.
+    cfg = _shipped_config()
+    block = cfg
+    for key in path[:-1]:
+        block = block[key]
+    block[path[-1]] = "2,7" if side == "a" else 10
+    saved = _type_into(section, field, cfg, [[side, typed]])["obj"]
+    for key in path:
+        saved = saved[key]
+    assert saved == stored
+
+
+@needs_node
+@pytest.mark.parametrize("run, reason", [
+    ({"__throw__": "Permission denied: '.pipeline.log'"}, "Permission denied"),
+    ({"ok": False, "error": "snakemake not found on PATH"}, "snakemake not found"),
+])
+def test_a_launch_that_never_started_ends_on_its_reason(run, reason):
+    # A launch error once left the screen on "running" for good.
+    out = _run_jsx({"scenario": "app", "loads": [_shipped_config()], "actions": ["run"], "run": run})
+    status = out["runStatus"]
+    assert status["state"] == "failed"
+    assert status["returncode"] is None
+    assert reason in status["log_tail"]
+
+
+@needs_node
+@pytest.mark.parametrize("text", [
+    (ROOT / "Config" / "config.yaml").read_text(),
+    "#----- head -----#\nk: 'a #b'   # c\nl:\n- yes\nn: null\nm: -1.5e-3\nq: []\n",
+])
+def test_yaml_panel_colours_the_saved_text_without_changing_it(text):
+    # The panel shows preview_config's text; the highlighter may only add markup.
+    out = _run_jsx({"scenario": "highlight", "text": text})["html"]
+    assert html.unescape(re.sub(r"<[^>]+>", "", out)) == text
+    assert '<span class="y-comment">' in out
+    assert '<span class="y-key">' in out
+
+
+@needs_node
+def test_yaml_panel_keeps_a_quoted_hash_in_the_value():
+    out = _run_jsx({"scenario": "highlight", "text": "k: 'a #b'   # c"})["html"]
+    assert out == ('<span class="y-key">k</span>: <span class="y-str">\'a #b\'</span>'
+                   '   <span class="y-comment"># c</span>')

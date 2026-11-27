@@ -53,13 +53,11 @@ window.PLOT_TYPES = [
 
 window.PLOT_TYPE_VALUES = window.PLOT_TYPES.map((p) => p.value);
 
-//----- React list keys. A counter, not the clock alone: two rows added inside the same
-//      millisecond would otherwise share an id and React would reuse the wrong row -----//
+//----- React list keys; the counter keeps two rows made in one millisecond apart -----//
 let _idSeq = 0;
 window.mintId = (prefix) => `${prefix}${(_idSeq++).toString(36)}${Date.now().toString(36)}`;
 
-//----- Queries and Targets are one keyed picker over two directories; only the nouns and
-//      the directory strings differ. `footerNote` is appended after the row count -----//
+//----- Queries and Targets share one keyed picker; only the nouns and directories differ -----//
 window.KEYED_FILE_SECTIONS = [
   { key: "queries", num: "1", title: "Queries", noun: "query", many: "queries",
     sub: "One query FASTA per sample (joined by key)", api: "list_queries",
@@ -83,12 +81,8 @@ window.PLOT_PAIR_LISTS = [
     valuePlaceholder: "protein name (required)" },
 ];
 
-//----- Ordered field specs, one per config section. kind: "n" nullable {set,…} field
-//      (scalar or pair — the shape is read off the default), "p" plain value, "v" variant
-//      string (YAML 1.1 turns bare on/off into booleans), "c" constant. Key ORDER is the
-//      order written to config.yaml (safe_dump(sort_keys=False)) — keep it matching
-//      Config/config.yaml. Both directions of config.js walk these, so a key listed here
-//      can never be emitted without being hydrated back, or vice versa -----//
+//----- Field specs per section, in config.yaml's key order. kind: "n" nullable {set, …} (scalar
+//      or pair), "p" plain, "v" on/off/both variant, "s" string, "c" constant -----//
 window.CONFIG_BLOCKS = {
   shared: [
     ["max_suboptimal_hits", "n"],
@@ -113,7 +107,7 @@ window.CONFIG_BLOCKS = {
   // `type` and the locus/gene/protein lists have their own shapes and are read by hand.
   plots: [
     ["basesize", "p"],
-    ["pvalue_threshold", "p"],
+    ["pvalue_threshold", "n"],
     ["per_mirna_top_n", "p"],
   ],
 };
@@ -156,46 +150,80 @@ window.INTARNA_BLOCKS = {
   ],
 };
 
-//----- The nullable keys of a spec, for the section renderers and the Hero "set params"
-//      counter. Derived, never hand-listed: a key can't be in one list and not the other -----//
+//----- The nullable keys of a spec, derived so they cannot drift from it -----//
 const nullableKeys = (spec) => spec.filter(([, kind]) => kind === "n").map(([k]) => k);
 
-// On window: read across files (yaml.js's blank-line rule, config.js's emit loop).
-window.SHARED_NULLABLE_KEYS    = nullableKeys(window.CONFIG_BLOCKS.shared);
-window.RNAHYBRID_NULLABLE_KEYS = nullableKeys(window.CONFIG_BLOCKS.rnahybrid);
-
-// Local: only countOptionalParams and helixInertKeys below read these.
+const SHARED_NULLABLE_KEYS       = nullableKeys(window.CONFIG_BLOCKS.shared);
+const RNAHYBRID_NULLABLE_KEYS    = nullableKeys(window.CONFIG_BLOCKS.rnahybrid);
+const RNACALIBRATE_NULLABLE_KEYS = nullableKeys(window.CONFIG_BLOCKS.rnacalibrate);
+const PLOTS_NULLABLE_KEYS        = nullableKeys(window.CONFIG_BLOCKS.plots);
 const INTARNA_TOP_NULLABLE_KEYS    = nullableKeys(window.INTARNA_BLOCKS.top);
 const INTARNA_HELIX_NULLABLE_KEYS  = nullableKeys(window.INTARNA_BLOCKS.helix);
 const INTARNA_SEED_NULLABLE_KEYS   = nullableKeys(window.INTARNA_BLOCKS.seed);
 const INTARNA_ACC_NULLABLE_KEYS    = nullableKeys(window.INTARNA_BLOCKS.accessibility);
 const INTARNA_OUTPUT_NULLABLE_KEYS = nullableKeys(window.INTARNA_BLOCKS.output);
 
-//----- `distribution` is supplied by RNAcalibrate only when calibration is the sole variant;
-//      under "both" the wo_calibration arm still runs on the static distribution/species -----//
+//----- A Queries/Targets row's sample key as config.yaml spells it -----//
+window.sampleKey = (row) => (row.key || "").trim();
+
+//----- Sample keys the run cannot pair: missing on one side, or used twice (Save would keep
+//      one of the rows) -----//
+window.sampleKeyIssues = (cfg) => {
+  const keys = (rows) => rows.map(window.sampleKey).filter(Boolean);
+  const q = keys(cfg.queries), t = keys(cfg.targets);
+  const twice = (ks) => ks.filter((k, i) => ks.indexOf(k) !== i);
+  return {
+    missing: t.filter((k) => !q.includes(k)),
+    extra: q.filter((k) => !t.includes(k)),
+    repeated: [...new Set(twice(q).concat(twice(t)))],
+  };
+};
+
+//----- RNAcalibrate supplies `distribution` only when calibration alone runs -----//
 window.isDistributionForced = (cfg) => cfg.rnacalibrate.calibration_variant === "on";
 
-//----- IntaRNA seed sub-fields only affect a run when a shared seed is set (intarna.py:
-//      _add_seed_flags). Via resolveNullable, not `.set`: a toggled-on-but-blank seed saves
-//      as null, and would otherwise enable sub-fields for a run getting --noSeed -----//
+//----- IntaRNA's seed sub-fields apply only under a shared seed. resolveNullable, not `.set`:
+//      a switched-on but blank seed saves as null -----//
 window.isSeedEnforced = (cfg) => window.resolveNullable(cfg.seed) != null;
 
-//----- Helix parameters only reach IntaRNA under model B; under X/S/P they are inert.
-//      Mirrors _intarna_config.py:INTARNA_DEFAULT_HELIX_MAX_BP -----//
+//----- Helix parameters apply only under model B. Mirrors INTARNA_DEFAULT_HELIX_MAX_BP -----//
 window.INTARNA_DEFAULT_HELIX_MAX_BP = 10;
 window.isHelixActive = (cfg) => cfg.intarna.model === "B";
 
-//----- The accessibility block (and the per-side Pu floors) only bite when the variant is on -----//
+//----- The accessibility block and the per-side Pu floors apply only with the variant on -----//
 window.isAccessibilityActive = (cfg) => cfg.intarna.accessibility_variant !== "off";
 
-//----- IntaRNA's own per-side accessibility defaults, named once: INITIAL_CONFIG's
-//      placeholders, the "Global" pill's reset and the AUTO (…) tags all read them here -----//
+//----- An empty type list is `plots.type: null`, which turns rule build_plots off -----//
+window.isPlotsActive = (cfg) => cfg.plots.types.length > 0;
+
+//----- rng_seed pins only the shuffle: inert without randomize_targets or calibration -----//
+window.isRngSeedActive = (cfg) =>
+  cfg.rnacalibrate.calibration_variant !== "off" && !!cfg.rnacalibrate.randomize_targets;
+
+//----- Mirrors the Snakefile's variants_for + _preferred_variant: the variant folders each arm
+//      writes per sample, and the one per arm consensus compares (the w_* one when it runs) -----//
+const armVariants = (mode, w, wo) => (mode === "on" ? [w] : mode === "off" ? [wo] : [w, wo]);
+window.runLayout = (cfg) => {
+  const rnahybrid = armVariants(cfg.rnacalibrate.calibration_variant, "w_calibration", "wo_calibration");
+  const intarna = armVariants(cfg.intarna.accessibility_variant, "w_accessibility", "wo_accessibility");
+  return { rnahybrid, intarna, consensus: [rnahybrid[0], intarna[0]] };
+};
+
+//----- A shared seed's IntaRNA target range: "from-to" ranges, comma-separated -----//
+window.SEED_TARGET_RANGE_RE = /^\d+-\d+(,\d+-\d+)*$/;
+
+//----- IntaRNA's own per-side accessibility defaults -----//
 window.INTARNA_DEFAULT_ACC_WINDOW = 150;
 window.INTARNA_DEFAULT_ACC_BP_SPAN = 100;
 
-//----- Mirrors _intarna_config.py check (a): under model B the seed must fit inside one
-//      helix. Returns the offending numbers, else null. Both fields go through
-//      resolveNullable so a set-but-blank input collapses to null exactly as it does on save -----//
+//----- Mirrors _intarna_config.py: the --outNumber floor a null search depth falls back to -----//
+window.INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH = 20;
+
+//----- Mirrors _rnacalibrate_config.py:DEFAULT_LENGTH_ANCHORS; a hint, never filled in -----//
+window.RECOMMENDED_LENGTH_ANCHORS = "76,150,300,600,900,1500,3000";
+
+//----- Mirrors _intarna_config.py check (a): under model B the seed must fit in one helix.
+//      The offending numbers, else null -----//
 window.helixSeedConflict = (cfg) => {
   if (!window.isHelixActive(cfg)) return null;
   const seed = window.resolveNullable(cfg.seed);
@@ -207,25 +235,21 @@ window.helixSeedConflict = (cfg) => {
   return seedBP > maxBP ? { seedBP, maxBP } : null;
 };
 
-//----- Mirrors check (c). Inert values are still serialized — a model toggle must not
-//      destroy the user's tuning — so the form names them instead of dropping them -----//
+//----- Mirrors check (c): helix values set under another model, inert but still saved -----//
 window.helixInertKeys = (cfg) => {
   if (window.isHelixActive(cfg)) return [];
   const keys = INTARNA_HELIX_NULLABLE_KEYS.filter((k) => cfg.intarna.helix[k].set);
   return cfg.intarna.helix.full_energy ? keys.concat("full_energy") : keys;
 };
 
-//----- The two accessibility sides — same window/span editor, different nouns and flags, in
-//      the shape of PLOT_PAIR_LISTS above. Field keys derive as `${side}_window` /
-//      `${side}_max_bp_span`, matching INTARNA_BLOCKS.accessibility and Config/config.yaml -----//
+//----- The two accessibility sides: keys `${side}_window` and `${side}_max_bp_span` -----//
 window.ACCESSIBILITY_SIDES = [
   { side: "query",  label: "Query (miRNA)", name: "Query",  wFlag: "--qAccW", lFlag: "--qAccL" },
   { side: "target", label: "Target (CDS)",  name: "Target", wFlag: "--tAccW", lFlag: "--tAccL" },
 ];
 
-//----- Mirrors _intarna_config.py:ACCESSIBILITY_WINDOW_CONFLICTS — IntaRNA aborts if a
-//      shared accessibility key is set beside a DIFFERING per-side one; equal or unset is
-//      fine. test_ui_config_contract.py asserts this table equals the Python one -----//
+//----- Mirrors _intarna_config.py:ACCESSIBILITY_WINDOW_CONFLICTS (a test pins it): IntaRNA
+//      aborts when a shared key is set beside a different per-side one -----//
 window.ACCESSIBILITY_WINDOW_CONFLICTS = [
   ["window", "query_window"],
   ["window", "target_window"],
@@ -246,9 +270,8 @@ window.accessibilityConflicts = (cfg) => {
   return conflicts;
 };
 
-//----- Count optional (nullable) params the user has set, against the number in play. Inert
-//      groups (no shared seed, accessibility Off) and the locked distribution field are
-//      excluded from BOTH sides, so the ratio only counts params that can affect this run -----//
+//----- Optional params set, out of those that can affect this run: inert groups and the
+//      locked distribution count on neither side -----//
 window.countOptionalParams = (cfg) => {
   let set = 0, total = 0;
   const tally = (obj, keys, { active = true, locked = () => false } = {}) => {
@@ -260,8 +283,9 @@ window.countOptionalParams = (cfg) => {
     }
   };
 
-  tally(cfg, window.SHARED_NULLABLE_KEYS);
-  tally(cfg.rnahybrid, window.RNAHYBRID_NULLABLE_KEYS, {
+  tally(cfg, SHARED_NULLABLE_KEYS);
+  tally(cfg.rnacalibrate, RNACALIBRATE_NULLABLE_KEYS, { active: window.isRngSeedActive(cfg) });
+  tally(cfg.rnahybrid, RNAHYBRID_NULLABLE_KEYS, {
     locked: (k) => k === "distribution" && window.isDistributionForced(cfg),
   });
 
@@ -276,54 +300,51 @@ window.countOptionalParams = (cfg) => {
     active: window.isAccessibilityActive(cfg),
   });
   tally(cfg.intarna.output, INTARNA_OUTPUT_NULLABLE_KEYS);
+  tally(cfg.plots, PLOTS_NULLABLE_KEYS, { active: window.isPlotsActive(cfg) });
 
   return { set, total };
 };
 
-//----- Default --outCsvCols string. The form never exposes `intarna.output.columns`, so the
-//      writer emits this constant over whatever is on disk (kind "c") -----//
+//----- --outCsvCols: the form never edits `intarna.output.columns`, so Save writes this -----//
 window.INTARNA_OUTPUT_COLUMNS_DEFAULT =
   "id1,id2,start1,end1,start2,end2,subseqDP,hybridDP,E,E_hybrid,ED1,ED2,Pu1,Pu2,seedStart1,seedEnd1,seedE,seedStart2,seedEnd2";
 
-//----- Canonical initial state; every field absent from a loaded config keeps its value
-//      here. Plots toggle on the size of `plots.types`: an empty list serializes to
-//      `type: null` (skip), any selection emits the full plot block -----//
+//----- Initial state. A key a loaded config lacks keeps its value here, so each is the PIPELINE's
+//      default (a test pins it). An unset field's `value` is only where its toggle starts -----//
 window.INITIAL_CONFIG = {
   queries: [],
   targets: [],
-  threads: 16,
+  threads: 1,
   max_suboptimal_hits: { set: false, value: 1 },
   seed:                { set: false, a: 2, b: 7 },
   hadMaxTotalEnergy: false,
   rnacalibrate: {
-    calibration_variant: "on",
+    calibration_variant: "both",
     k: 10000,
     max_target_length: 50000,
-    randomize_targets: true,
+    randomize_targets: false,
     rng_seed: { set: false, value: 1 },   // null = don't pin the clock
-    length_anchors: "76,150,300,600,900,1500,3000",
+    length_anchors: "",                   // blank = null = one whole-file null
   },
   rnahybrid: {
     species: "3utr_human",
-    max_hybrid_energy: { set: true, value: -18 },
+    max_hybrid_energy: { set: false, value: -18 },
     max_internal_loop: { set: false, value: 1 },
     max_bulge_loop:    { set: false, value: 1 },
     pvalue_threshold:  { set: false, value: 0.05 },
     distribution:      { set: false, a: 0, b: 1 }
   },
   intarna: {
-    accessibility_variant: "on",
+    accessibility_variant: "both",
     prediction_mode: "H",
     model: "X",
     energy_set: "Turner04",
-    max_hybrid_energy:          { set: true, value: -12.9 },
-    // Per-side Pu floors, applied downstream in tidy_intarna (not IntaRNA flags) and
-    // inert when the accessibility variant is off.
+    max_hybrid_energy:          { set: false, value: -12.9 },
+    // Applied in tidy_intarna, not by IntaRNA; inert with accessibility off.
     min_target_unpaired_probability: { set: false, value: 0.001 },
     min_query_unpaired_probability:  { set: false, value: 0.001 },
-    accessibility_search_depth: { set: true, value: 20 },
-    // Placeholder `value`s mirror IntaRNA's own defaults, so flipping a field on is
-    // initially a no-op. Except max_interaction_length, whose default (0) *means* auto.
+    accessibility_search_depth: { set: false, value: window.INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH },
+    // Start values are IntaRNA's defaults, except max_interaction_length (its 0 means auto).
     max_interaction_length: { set: false, value: 10 },
     max_loop_size:          { set: false, value: 10 },
     helix: {
@@ -340,7 +361,7 @@ window.INITIAL_CONFIG = {
       min_unpaired_probability: { set: false, value: 0 },
       forbid_gu: false,
       forbid_gu_at_ends: false,
-      target_range:             { set: false, value: "" },
+      target_range:             { set: false, value: "" },   // text: "from-to,…"
       max_unpaired_bases:       { set: false, value: 0 },
       report_best_only: false
     },
@@ -363,9 +384,9 @@ window.INITIAL_CONFIG = {
     }
   },
   plots: {
-    types: window.PLOT_TYPE_VALUES.slice(),
+    types: [],
     basesize: 12,
-    pvalue_threshold: 0.01,
+    pvalue_threshold: { set: false, value: 0.01 },
     per_mirna_top_n: 12,
     locus: [],
     gene: [],

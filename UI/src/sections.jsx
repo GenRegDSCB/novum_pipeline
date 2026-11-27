@@ -1,7 +1,4 @@
-// Novum Pipeline — section UIs
-//
-// One numbered card per config section, in the order they appear on screen. Every card
-// takes `{cfg, setCfg}` and edits its own slice; the schema itself lives in data.js.
+// Novum Pipeline — one numbered card per config section, in screen order; each edits its slice.
 
 //----- Numbered card shell shared by all eight sections -----//
 function SectionCard({ num, title, sub, anchor, children, right }) {
@@ -19,10 +16,10 @@ function SectionCard({ num, title, sub, anchor, children, right }) {
   );
 }
 
-//----- 1./2. Queries and Targets: one keyed picker driven by KEYED_FILE_SECTIONS. `rowHint`
-//      renders the per-row note only Targets wants (does this key name a query?) -----//
+//----- 1./2. Queries and Targets, from KEYED_FILE_SECTIONS. `rowHint` is Targets' per-row note;
+//      Refresh re-reads the folder -----//
 function KeyedFileSection({ cfg, setCfg, spec, rowHint }) {
-  const items = useApiList(spec.api);
+  const [items, refresh] = useApiList(spec.api);
   const hasApi = items !== undefined;
   const rows = cfg[spec.key];
   const { add, update, remove } = makeListEditor(
@@ -37,14 +34,19 @@ function KeyedFileSection({ cfg, setCfg, spec, rowHint }) {
       title={spec.title}
       sub={spec.sub}
       anchor={spec.key}
-      right={<button className="btn sm" onClick={add}><PlusIcon /> Add {spec.noun}</button>}
+      right={
+        <div className="tag-row">
+          {hasApi && <button className="btn sm ghost" onClick={refresh}>Refresh list</button>}
+          <button className="btn sm" onClick={add}><PlusIcon /> Add {spec.noun}</button>
+        </div>
+      }
     >
       <div className="stack sm">
-        <div className={`eyebrow head ${keyedRowClass(hasApi)}`}>
+        <div className="eyebrow head keyed-row">
           <span>Sample key</span>
           <span>{hasApi ? spec.pickerHead : spec.pathHead}</span>
           <span></span>
-          {!hasApi && <span></span>}
+          <span></span>
         </div>
         {rows.length === 0 && (
           <div className="hint italic" style={{ padding: "8px 2px" }}>
@@ -115,15 +117,15 @@ function SharedParamsSection({ cfg, setCfg }) {
         </InlineNote>
       )}
       <div className="grid-2">
-        <NumberSubcard label="Threads" min={1} step="1"
+        {/* Per job: Run launches snakemake with --cores all, which schedules jobs around it. */}
+        <NumberSubcard label="Threads per job" hint="the run uses all cores" min={1} step="1"
           value={cfg.threads} onChange={(v) => set({ threads: v })} />
-        {/* "auto", not "loose": a null here means each arm falls back to its own default. */}
         <NullableField name="Max suboptimal hits" kind="integer"
-          min={1} nullHint="null · auto"
+          min={1} nullHint="null · every hit below each arm's energy cutoff"
           value={cfg.max_suboptimal_hits}
           onChange={(v) => setNullable("max_suboptimal_hits", v)} />
         <NullableField name="Seed" doc="nucleotides start,end" kind="pair"
-          min={1} nullHint="null · auto"
+          min={1} nullHint="null · no seed"
           pairLabels={["start nt", "end nt"]}
           value={cfg.seed}
           onChange={(v) => setNullable("seed", v)} />
@@ -137,6 +139,7 @@ function RNACalibrateSection({ cfg, setCfg }) {
   const r = cfg.rnacalibrate;
   const set = (patch) => setCfg({ ...cfg, rnacalibrate: { ...r, ...patch } });
   const inert = r.calibration_variant === "off";
+  const consensusDir = window.runLayout(cfg).consensus[0];
   return (
     <SectionCard
       num="4"
@@ -148,7 +151,7 @@ function RNACalibrateSection({ cfg, setCfg }) {
       }
     >
       <div className="stack lg">
-        <Subcard label="Calibration variant">
+        <Subcard label="Calibration variant" hint={`consensus compares ${consensusDir}`}>
           <SegmentedControl
             options={window.VARIANT_MODES}
             value={r.calibration_variant}
@@ -167,9 +170,9 @@ function RNACalibrateSection({ cfg, setCfg }) {
         )}
         <DisableGroup disabled={inert} className="stack lg">
           <div className="grid-2">
-            <NumberSubcard label="k (sample size)" step="1" min={0}
+            <NumberSubcard label="k (sample size)" step="1" min={1}
               value={r.k} onChange={(v) => set({ k: v })} />
-            <NumberSubcard label="Maximum target length" hint="nt" step="1" min={0}
+            <NumberSubcard label="Maximum target length" hint="nt" step="1" min={1}
               value={r.max_target_length} onChange={(v) => set({ max_target_length: v })} />
           </div>
           <Subcard
@@ -183,13 +186,19 @@ function RNACalibrateSection({ cfg, setCfg }) {
               />
             }
           />
+          <DisableGroup disabled={!window.isRngSeedActive(cfg)}>
+            <NullableField name="RNG seed" doc="pins the shuffle · needs Randomize targets"
+              kind="integer" min={0} nullHint="null · unpinned, not reproducible"
+              value={r.rng_seed} onChange={(v) => set({ rng_seed: v })} />
+          </DisableGroup>
           <Subcard
             label="Target-length anchors"
-            hint="nt, comma-separated — one Gumbel null per cell"
+            hint="nt, comma-separated — one Gumbel null per cell · blank = one whole-file null"
           >
             <input
               className="input mono"
               type="text"
+              placeholder={`blank · recommended: ${window.RECOMMENDED_LENGTH_ANCHORS}`}
               value={r.length_anchors}
               onChange={(e) => set({ length_anchors: e.target.value })}
             />
@@ -271,10 +280,10 @@ function IntaRNASection({ cfg, setCfg }) {
   const helixInert   = window.helixInertKeys(cfg);                  // mirrors backend validator (c)
   const seedConflict = window.helixSeedConflict(cfg); // mirrors backend validator (a)
   const accConflicts = window.accessibilityConflicts(cfg); // mirrors backend validator (f)
+  const consensusDir = window.runLayout(cfg).consensus[1];
 
-  //----- "Global" is not stored — it IS window === 0 && max_bp_span === 0 on that side, so
-  //      the pill can never disagree with the fields it summarizes. Untoggling unsets both,
-  //      handing that side back to IntaRNA's own defaults -----//
+  //----- "Global" is not stored: it is window and max_bp_span both 0 on that side. Switching
+  //      it off unsets both -----//
   const accSideGlobal = (side) => {
     const w = it.accessibility[`${side}_window`];
     const s = it.accessibility[`${side}_max_bp_span`];
@@ -296,7 +305,7 @@ function IntaRNASection({ cfg, setCfg }) {
       anchor="intarna"
     >
       <div className="stack lg">
-        <Subcard label="Accessibility variant">
+        <Subcard label="Accessibility variant" hint={`consensus compares ${consensusDir}`}>
           <SegmentedControl
             options={window.VARIANT_MODES}
             value={it.accessibility_variant}
@@ -324,8 +333,9 @@ function IntaRNASection({ cfg, setCfg }) {
             min={0} max={1} nullHint="null · no accessibility floor"
             value={it.min_query_unpaired_probability}
             onChange={(v) => set({ min_query_unpaired_probability: v })} />
-          <NullableField name="Accessibility search depth" doc="hits reported" kind="integer"
-            min={1} nullHint="null · use shared cap"
+          <NullableField name="Accessibility search depth" doc="--outNumber floor · w_accessibility only"
+            kind="integer" min={1}
+            autoTag={`AUTO (${window.INTARNA_DEFAULT_ACCESSIBILITY_SEARCH_DEPTH})`}
             value={it.accessibility_search_depth}
             onChange={(v) => set({ accessibility_search_depth: v })} />
           <NullableField name="Max interaction length" doc="nt" kind="integer"
@@ -393,7 +403,8 @@ function IntaRNASection({ cfg, setCfg }) {
               <NullableField name="Max unpaired bases" kind="integer"
                 min={0}
                 value={it.seed.max_unpaired_bases} onChange={(v) => setSeed({ max_unpaired_bases: v })} />
-              <NullableField name="Target range" doc="'from-to,...'"
+              <NullableField name="Target range" doc="target nt, 'from-to,…'" kind="text"
+                pattern={window.SEED_TARGET_RANGE_RE} placeholder="e.g. 1-200,350-400"
                 value={it.seed.target_range} onChange={(v) => setSeed({ target_range: v })} />
               <NullableField name="Max energy"
                 max={999}
@@ -494,7 +505,7 @@ function IntaRNASection({ cfg, setCfg }) {
 function PlotsSection({ cfg, setCfg }) {
   const pl = cfg.plots;
   const set = (patch) => setCfg({ ...cfg, plots: { ...pl, ...patch } });
-  const enabled = pl.types.length > 0;
+  const enabled = window.isPlotsActive(cfg);
   const setEnabled = (v) => set({ types: v ? window.PLOT_TYPE_VALUES.slice() : [] });
   const toggleType = (val) => {
     set({ types: pl.types.includes(val) ? pl.types.filter((t) => t !== val) : [...pl.types, val] });
@@ -538,9 +549,10 @@ function PlotsSection({ cfg, setCfg }) {
           ))}
         </PillGroup>
         <div className="grid-3">
-          <NumberSubcard label="Base font size" step="1" min={0}
+          <NumberSubcard label="Base font size" step="1" min={1}
             value={pl.basesize} onChange={(v) => set({ basesize: v })} />
-          <NumberSubcard label="p-value threshold" hint="0 – 1" step="0.001" min={0}
+          <NullableField name="p-value threshold" doc="0 – 1" min={0} max={1}
+            nullHint="null · no cutoff"
             value={pl.pvalue_threshold} onChange={(v) => set({ pvalue_threshold: v })} />
           <NumberSubcard label="Top-N miRNAs" hint="per-miRNA plot cap" min={1} step="1"
             value={pl.per_mirna_top_n} onChange={(v) => set({ per_mirna_top_n: v })} />
@@ -562,17 +574,35 @@ function PlotsSection({ cfg, setCfg }) {
   );
 }
 
-//----- 8. Output -----//
+//----- 8. Output — the folder, and what each sample gets inside it -----//
 function OutputSection({ cfg, setCfg }) {
+  const layout = window.runLayout(cfg);
+  const folders = (dirs) => dirs.map((d) => `${d}/`).join("  ");
+  const rows = [
+    ["RNAhybrid", folders(layout.rnahybrid)],
+    ["IntaRNA", folders(layout.intarna)],
+    ["Consensus", `consensus/  · compares ${layout.consensus[0]} × ${layout.consensus[1]}`],
+  ].concat(window.isPlotsActive(cfg) ? [["Plots", "plots_<types>.pdf  · RNAhybrid only"]] : []);
   return (
     <SectionCard num="8" title="Output" sub="Destination folder" anchor="output">
-      <Subcard label="Results directory" hint="created if missing">
-        <PathInput
-          value={cfg.results_dir}
-          onChange={(v) => setCfg({ ...cfg, results_dir: v })}
-          placeholder="Data/Results/"
-        />
-      </Subcard>
+      <div className="stack lg">
+        <Subcard label="Results directory" hint="created if missing">
+          <PathInput
+            value={cfg.results_dir}
+            onChange={(v) => setCfg({ ...cfg, results_dir: v })}
+            placeholder="Data/Results/"
+          />
+        </Subcard>
+        <Subcard label="Per sample" hint={`${(cfg.results_dir || "").replace(/\/+$/, "")}/<sample>/`}>
+          <div className="stack xs">
+            {rows.map(([arm, dirs]) => (
+              <div key={arm} className="hint">
+                <b>{arm}</b> · <code>{dirs}</code>
+              </div>
+            ))}
+          </div>
+        </Subcard>
+      </div>
     </SectionCard>
   );
 }
