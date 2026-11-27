@@ -34,10 +34,10 @@ Commands assume bash or zsh.
 
 1. **Install Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on a Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux. In WSL, use Docker Engine inside WSL or Docker Desktop with WSL integration.
 
-2. **Pull the image**, a 1.4 GB download that takes 5.7 GB on disk:
+2. **Pull the image**, a 0.7 GB download that takes 2.6 GB on disk:
 
    ```bash
-   docker pull --platform linux/amd64 albertosola/novum_pipeline:v1.0.0
+   docker pull --platform linux/amd64 albertosola/novum_pipeline:v1.1.0
    ```
 
    The image is built for Intel/AMD processors, because RNAhybrid has no ARM build. Apple Silicon Macs run it through Rosetta automatically, more slowly, as they run the conda install.
@@ -45,7 +45,7 @@ Commands assume bash or zsh.
 3. **Save the run command as an alias.** Every Docker command in this README starts the same way:
 
    ```bash
-   alias novum='docker run --rm -it --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.0.0'
+   alias novum='docker run --rm -it --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.1.0'
    ```
 
    Add the line to `~/.bashrc` (`~/.zshrc` on a Mac) to keep it. Its options:
@@ -59,7 +59,7 @@ Commands assume bash or zsh.
 **Clusters** without Docker usually have Apptainer, which runs the same image. Pull it once on a node with internet access, then run it from the project folder:
 
 ```bash
-apptainer pull novum.sif docker://albertosola/novum_pipeline:v1.0.0
+apptainer pull novum.sif docker://albertosola/novum_pipeline:v1.1.0
 apptainer run --cleanenv --bind "$PWD":/work --pwd /work novum.sif --cores 8
 ```
 
@@ -205,7 +205,7 @@ nohup snakemake --use-conda --cores 8 > run.log 2>&1 &
 tail -f run.log
 
 # Docker: -d --name novum in place of the alias's --rm -it
-docker run -d --name novum --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.0.0 --cores 8
+docker run -d --name novum --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.1.0 --cores 8
 docker logs -f novum     # Ctrl+C stops following, not the run
 docker rm novum          # after it finishes, before the next detached run
 ```
@@ -227,11 +227,13 @@ Run the same command again: Snakemake keeps every finished step.
   - Docker Desktop on a Mac gives containers half the Mac's memory by default. Raise it under Settings → Resources.
   - WSL gives Linux half of Windows' memory by default. Raise it in `%UserProfile%\.wslconfig` (`[wsl2]`, then `memory=12GB`), and run `wsl --shutdown` to apply it.
 
-### Results made before v1.0.0
+### Results from earlier versions
 
 Snakemake ties every result to the environment that made it. Since v1.0.0 the environments are pinned, so Snakemake reruns a results folder made before then from the start, calibration included. It also reruns a folder made by the other install method.
 
 To keep such a folder as it is, add `--rerun-triggers mtime params input code` at the end of the command, after any file names. Placed before them, the flag reads the names as trigger values and fails.
+
+A folder made with v1.0.0 keeps its tables under v1.1.0. Only the plots environment changed, so Snakemake redoes just the plots, which takes seconds.
 
 ---
 

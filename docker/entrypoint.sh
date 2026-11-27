@@ -21,6 +21,6 @@ u("Config/config.yaml", {"my_sample": "Data/Raw/RNAs/my_mirnas.fa"}, {"my_sample
         exec python "$app/data-prep/prepare_inputs.py" "$@"
         ;;
     *)
-        exec snakemake --snakefile "$app/Snakefile" --use-conda --conda-prefix /opt/conda-envs "$@"
+        exec snakemake --snakefile "$app/Snakefile" --use-conda "$@"
         ;;
 esac

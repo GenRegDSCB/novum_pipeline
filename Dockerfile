@@ -1,10 +1,9 @@
 # syntax=docker/dockerfile:1
-#----- Novum Pipeline: Snakemake plus every rule env, pre-built. linux/amd64 only: RNAhybrid and -----#
-#----- libfaketime have no ARM Linux build, so Apple Silicon runs this image through Rosetta -----#
+#----- Snakemake plus every rule env, pre-built. amd64 only: RNAhybrid and libfaketime have no ARM build -----#
 FROM --platform=linux/amd64 condaforge/miniforge3:26.9.4-0@sha256:63d72eadf0ab73ee63bad8f5cfdfe1754530415b4aeba99e466e9a6f77ceec95 AS base
 RUN conda config --system --set channel_priority strict
 
-#----- lock / locks: regenerate the linux-64 pin files from the YAMLs alone. Run with -----#
+#----- locks: regenerate the linux-64 pin files with -----#
 #----- docker build --platform linux/amd64 --target locks --output type=local,dest=Workflow/Envs . -----#
 FROM base AS lock
 COPY Workflow/Envs/*.yaml /envs/
@@ -17,26 +16,30 @@ RUN mkdir /locks && for f in /envs/*.yaml; do \
 FROM scratch AS locks
 COPY --from=lock /locks/ /
 
-#----- runtime: what gets published. Rule envs live at a fixed prefix: Snakemake hashes it -----#
-FROM base AS runtime
-RUN --mount=type=bind,source=Workflow/Envs/environment.linux-64.pin.txt,target=/tmp/driver.pin.txt \
-    conda create -y -p /opt/snakemake --file /tmp/driver.pin.txt && conda clean -afy
+#----- envs: every env, from Workflow/Envs alone so code-only changes reuse this layer. -----#
+#----- The prefix is part of Snakemake's env hash: keep /opt/conda-envs -----#
+FROM base AS envs
+ENV PATH=/opt/snakemake/bin:$PATH SNAKEMAKE_CONDA_PREFIX=/opt/conda-envs
+COPY Workflow/Envs/ /opt/novum_pipeline/Workflow/Envs/
+COPY docker/create-envs.sh /opt/novum_pipeline/docker/
+RUN /opt/novum_pipeline/docker/create-envs.sh
 
-WORKDIR /opt/novum_pipeline
-COPY Snakefile ./
-COPY Config/config.yaml Config/
-COPY Workflow/Envs/ Workflow/Envs/
-COPY Workflow/Scripts/*.py Workflow/Scripts/build_plots.R Workflow/Scripts/
-COPY data-prep/*.py data-prep/
-COPY docker/ docker/
-
-ENV PATH=/opt/snakemake/bin:$PATH
-RUN docker/create-envs.sh && conda clean -afy && rm -rf /root/.cache
-
-#----- Any --user works: HOME is /tmp under Docker (Apptainer keeps the host's), nothing else is -----#
-#----- written at run time. No user site-packages, so a host ~/.local cannot shadow the envs -----#
+#----- Any --user works: HOME is /tmp, and no user site-packages can shadow the envs -----#
 ENV HOME=/tmp PYTHONNOUSERSITE=1
 WORKDIR /work
+
+#----- code: copied into runtime and test -----#
+FROM scratch AS code
+COPY Snakefile /opt/novum_pipeline/
+COPY Config/config.yaml /opt/novum_pipeline/Config/
+COPY Workflow/Scripts/*.py Workflow/Scripts/build_plots.R /opt/novum_pipeline/Workflow/Scripts/
+COPY data-prep/*.py /opt/novum_pipeline/data-prep/
+COPY docker/ /opt/novum_pipeline/docker/
+
+#----- runtime: what gets published -----#
+FROM envs AS runtime
+COPY --from=code / /
+RUN /opt/novum_pipeline/docker/check-envs.sh
 ENTRYPOINT ["/opt/novum_pipeline/docker/entrypoint.sh"]
 
 ARG VERSION=dev
@@ -47,12 +50,13 @@ LABEL org.opencontainers.image.title="novum_pipeline" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-#----- test: runtime plus pytest and the suites, rule-env binaries appended to PATH. Never published -----#
-FROM runtime AS test
+#----- test: pytest goes in before the code, so code-only changes reuse it. Never published -----#
+FROM envs AS test
 RUN conda install -y -p /opt/snakemake pytest=9.1.1 && conda clean -afy
+COPY --from=code / /
 COPY data-prep/tests/ /opt/novum_pipeline/data-prep/tests/
 COPY Workflow/Scripts/tests/ /opt/novum_pipeline/Workflow/Scripts/tests/
-ENTRYPOINT ["bash", "-c", "PATH=\"$PATH$(printf ':%s' /opt/conda-envs/*/bin)\" exec pytest -p no:cacheprovider /opt/novum_pipeline/data-prep/tests /opt/novum_pipeline/Workflow/Scripts/tests \"$@\"", "run-tests"]
+ENTRYPOINT ["bash", "-c", "PATH=\"$PATH$(printf ':%s' \"$SNAKEMAKE_CONDA_PREFIX\"/*/bin)\" exec pytest -p no:cacheprovider /opt/novum_pipeline/data-prep/tests /opt/novum_pipeline/Workflow/Scripts/tests \"$@\"", "run-tests"]
 
 #----- release: last, so a plain `docker build .` gives the published image -----#
 FROM runtime AS release
