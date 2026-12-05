@@ -30,10 +30,8 @@ READ_CHUNK_ROWS = 250_000
 # and the two must group identically or the pre-cap stops being a no-op on the result.
 CAP_KEYS = ["miRNA", "Gene"]
 
-# IntaRNA writes uppercase NAN in the seed columns under --noSeed (top-level seed: null),
-# and that spelling is outside pandas' default NA set — the five columns would land as
-# Python strings and cost 34% of the frame. Declaring it types them as float, so they also
-# reach the enhance report as "NA" rather than the literal string "NAN".
+# IntaRNA writes uppercase NAN in the seed columns under --noSeed, outside pandas' default NA
+# set: the five columns would load as strings (34% of the frame) and print "NAN" in the report.
 INTARNA_NA_VALUES = ["NAN"]
 
 

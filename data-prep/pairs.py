@@ -1,5 +1,4 @@
 """pairs.py — tolerant parser for taxon-first (taxon, miRNA) pair input."""
-from __future__ import annotations
 
 import re
 

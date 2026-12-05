@@ -1,12 +1,16 @@
 """config_writer.py — surgically rewrite queries:/targets: blocks in config.yaml,
 preserving every other line (comments, params, formatting)."""
-from __future__ import annotations
 
 import os
 import re
 import secrets
 import stat
 from pathlib import Path
+
+import yaml
+
+# The editor's Save (UI/config_io.py) dumps with these too, so both quote keys the same way
+YAML_DUMP_OPTIONS = {"width": 1_000_000, "allow_unicode": True}
 
 
 #----- Swaps one top-level key's entries for `mapping`, carrying the block's comments through -----#
@@ -29,14 +33,16 @@ def replace_block(lines: list[str], key: str, mapping: dict[str, str]) -> list[s
     # Entries are replaced wholesale; the block's blanks and comments are re-emitted below them.
     kept = [ln for ln in lines[i + 1 : end]
             if ln.strip() == "" or ln.lstrip().startswith("#")]
-    new_entries = [f"  {k}: {v}" for k, v in mapping.items()]
+    # Quoted only where YAML needs it: [Ruminococcus] gnavus
+    new_entries = ["  " + yaml.safe_dump({k: v}, **YAML_DUMP_OPTIONS).rstrip("\n")
+                   for k, v in mapping.items()]
     return lines[: i + 1] + new_entries + kept + lines[end:]
 
 
 #----- Writes text or bytes via a same-directory temp file + os.replace, so a crash never leaves a
 #      partial file. 0o666 lets umask set a new file's mode; an existing file keeps its own -----#
 def atomic_write(path, data: str | bytes) -> None:
-    path = Path(path)
+    path = Path(os.path.realpath(path))      # through a symlink: replacing the link would orphan its target
     tmp = path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     try:

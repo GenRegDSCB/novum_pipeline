@@ -1,6 +1,7 @@
 # Environments
 .snakemake/
 __pycache__
+node_modules
 
 # Models
 .codex
@@ -8,6 +9,8 @@ __pycache__
 CLAUDE.md*
 .superpowers
 docs
+design
+UI_old
 
 # IDE
 .idea/

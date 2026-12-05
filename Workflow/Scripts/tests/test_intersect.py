@@ -1,4 +1,3 @@
-from __future__ import annotations
 import os, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Workflow/Scripts on path
@@ -19,10 +18,8 @@ def _rnahybrid_df():
 
 
 def _intarna_df(**overrides):
-    """Minimal IntaRNA frame — E_hybrid is guaranteed by tidy_intarna's REQUIRED_COLS,
-    everything else is trimmable. Override or add columns by keyword; single-value
-    defaults broadcast to the length of the longest override, so multi-row cases only
-    have to spell out the columns they actually vary."""
+    """Minimal IntaRNA frame (only E_hybrid is required). Columns override by keyword;
+    single values broadcast to the longest override."""
     cols = {
         "miRNA": ["m1"], "Gene": ["g1"],
         "E": [-9.5], "E_hybrid": [-9.5],

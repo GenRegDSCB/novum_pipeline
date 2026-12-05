@@ -1,5 +1,4 @@
 """mirnas.py — miRBase mature.fa: cache/download, index, name resolution, FASTA out."""
-from __future__ import annotations
 
 import gzip
 from pathlib import Path

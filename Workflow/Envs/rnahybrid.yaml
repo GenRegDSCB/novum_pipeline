@@ -4,7 +4,7 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
-  - python=3.11.18
+  - python=3.14.10
   - rnahybrid=2.1.2
-  - parallel=20240722
+  - parallel=20260922
   - libfaketime=0.9.8

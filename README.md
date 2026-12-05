@@ -34,10 +34,10 @@ Commands assume bash or zsh.
 
 1. **Install Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on a Mac, [Docker Engine](https://docs.docker.com/engine/install/) on Linux. In WSL, use Docker Engine inside WSL or Docker Desktop with WSL integration.
 
-2. **Pull the image**, a 0.7 GB download that takes 2.6 GB on disk:
+2. **Pull the image**, a 0.7 GB download that takes 2.7 GB on disk:
 
    ```bash
-   docker pull --platform linux/amd64 albertosola/novum_pipeline:v1.1.0
+   docker pull --platform linux/amd64 albertosola/novum_pipeline:v1.2.0
    ```
 
    The image is built for Intel/AMD processors, because RNAhybrid has no ARM build. Apple Silicon Macs run it through Rosetta automatically, more slowly, as they run the conda install.
@@ -45,7 +45,7 @@ Commands assume bash or zsh.
 3. **Save the run command as an alias.** Every Docker command in this README starts the same way:
 
    ```bash
-   alias novum='docker run --rm -it --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.1.0'
+   alias novum='docker run --rm -it --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.2.0'
    ```
 
    Add the line to `~/.bashrc` (`~/.zshrc` on a Mac) to keep it. Its options:
@@ -59,7 +59,7 @@ Commands assume bash or zsh.
 **Clusters** without Docker usually have Apptainer, which runs the same image. Pull it once on a node with internet access, then run it from the project folder:
 
 ```bash
-apptainer pull novum.sif docker://albertosola/novum_pipeline:v1.1.0
+apptainer pull novum.sif docker://albertosola/novum_pipeline:v1.2.0
 apptainer run --cleanenv --bind "$PWD":/work --pwd /work novum.sif --cores 8
 ```
 
@@ -101,7 +101,7 @@ You install **conda** and **Snakemake** yourself. On the first run, Snakemake in
    conda activate snakemake-modern
    ```
 
-   The first command creates the `snakemake-modern` environment with Snakemake 9.17.2, or resets an existing one to match the file. To update the environment later, drop `--prune`, which would also remove the config editor and `pytest`.
+   The first command creates the `snakemake-modern` environment with Python 3.14 and Snakemake 9.27.2, or resets an existing one to match the file. To update the environment later, drop `--prune`, which would also remove the config editor and `pytest`.
 
 #### 🍎 Apple Silicon Macs
 
@@ -128,14 +128,21 @@ The first run builds the Intel environments and takes longer.
 A small desktop app edits `Config/config.yaml` and starts a run with one click. Add its GUI libraries to the same environment, then launch it:
 
 ```bash
-conda install -c conda-forge pyqt pyqtwebengine
-pip install pywebview
+conda install -c conda-forge pyqt6 pyqt6-webengine qtpy pywebview
 python UI/launcher.py
 ```
 
-The launcher works from any directory. Snakemake's output goes to `Data/Results/.pipeline.log`; when a run fails or is cancelled, the app shows the last 80 lines.
+If conda reports that `pyqt6-webengine` is not available, as on an Apple Silicon Mac with `CONDA_SUBDIR=osx-64`, install the same four packages with `pip install` instead.
 
-Saving rewrites the whole file, so comments and any key the editor does not know are lost.
+The launcher works from any directory. Its first step, Prepare samples, runs `data-prep/prepare_inputs.py` for you; the samples it finds replace those in the table, and Save writes them. Snakemake's output goes to `Data/Results/.pipeline.log`, and the run window shows its tail.
+
+Saving keeps the file's comments. A key the editor does not know is removed, and the editor lists such keys before you save.
+
+The editor's page is built from `UI/src/` into `UI/dist/`, which is in the repository, so you need Node.js only to change the editor. After an edit, rebuild it:
+
+```bash
+cd UI && npm install && npm run build
+```
 
 ---
 
@@ -205,7 +212,7 @@ nohup snakemake --use-conda --cores 8 > run.log 2>&1 &
 tail -f run.log
 
 # Docker: -d --name novum in place of the alias's --rm -it
-docker run -d --name novum --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.1.0 --cores 8
+docker run -d --name novum --platform linux/amd64 -u "$(id -u):$(id -g)" -v "$PWD":/work albertosola/novum_pipeline:v1.2.0 --cores 8
 docker logs -f novum     # Ctrl+C stops following, not the run
 docker rm novum          # after it finishes, before the next detached run
 ```
@@ -226,14 +233,6 @@ Run the same command again: Snakemake keeps every finished step.
 - Large panels need memory: the RNAhybrid arm has needed about 12 GB.
   - Docker Desktop on a Mac gives containers half the Mac's memory by default. Raise it under Settings → Resources.
   - WSL gives Linux half of Windows' memory by default. Raise it in `%UserProfile%\.wslconfig` (`[wsl2]`, then `memory=12GB`), and run `wsl --shutdown` to apply it.
-
-### Results from earlier versions
-
-Snakemake ties every result to the environment that made it. Since v1.0.0 the environments are pinned, so Snakemake reruns a results folder made before then from the start, calibration included. It also reruns a folder made by the other install method.
-
-To keep such a folder as it is, add `--rerun-triggers mtime params input code` at the end of the command, after any file names. Placed before them, the flag reads the names as trigger values and fails.
-
-A folder made with v1.0.0 keeps its tables under v1.1.0. Only the plots environment changed, so Snakemake redoes just the plots, which takes seconds.
 
 ---
 
@@ -417,7 +416,7 @@ How the floors behave:
 - `subseqDP,hybridDP` (needed by `enhance_intarna`);
 - `Pu1`/`Pu2` when you set a floor.
 
-The seed columns are dropped automatically when no seed is set. Saving from the config editor resets this list to the default.
+The seed columns are dropped automatically when no seed is set. The config editor has no control for this list. It keeps the list it loads, and writes the default list only when the key is missing.
 
 ### Calibration (RNAhybrid arm)
 
@@ -545,14 +544,14 @@ queries + targets ──┤                                         ├── in
 
 ## Tests
 
-The unit tests cover the pipeline's Python logic and the editor's config serializer. Add `pytest` to the conda environment, then run them from the clone:
+The unit tests cover the pipeline's Python logic and the config editor. Add `pytest` to the conda environment, then run them from the clone:
 
 ```bash
 conda install pytest
 pytest data-prep/tests Workflow/Scripts/tests UI/tests
 ```
 
-In the bare environment 16 tests fail, because they call the IntaRNA, RNAcalibrate and libfaketime binaries. The UI's component tests are skipped unless `node` is on `PATH`. With the rule environments' binaries and `node` on `PATH`, all 546 pass.
+In the bare environment 16 tests fail, because they call the IntaRNA, RNAcalibrate and libfaketime binaries. The editor's end-to-end test drives its page in Qt WebEngine off-screen; it is skipped when PyQt6 is not installed. With the rule environments' binaries on `PATH`, all 477 pass. The editor's JavaScript tests run with `cd UI && npm test`.
 
 With Docker, you can run the two Python suites against the image's own binaries. Build the test stage from a clone:
 
@@ -562,7 +561,7 @@ mkdir -p Data/Raw
 docker run --rm -v "$PWD/Data/Raw":/work/Data/Raw:ro novum:test
 ```
 
-All 413 pass. Two of them need the E. coli genome under `Data/Raw/genomes/`, and are skipped without it.
+It runs two suites: `data-prep` in the Snakemake environment, and the pipeline scripts in the post-processing environment, so they are tested on the pandas the pipeline uses. All 417 pass. Two of them need the E. coli genome under `Data/Raw/genomes/`, and are skipped without it.
 
 ---
 

@@ -117,9 +117,8 @@ def split_query_per_miRNA(query_file, query_dir):
     return paths_by_name
 
 
-#----- Returns the GNU Parallel binary, having first confirmed RNAhybrid exists. RNAhybrid is
-#      resolved again per-invocation inside _rnahybrid_worker.py; the check here (path
-#      discarded) is only to fail fast, before dispatching the parallel fan-out -----#
+#----- Returns the GNU Parallel binary. RNAhybrid is checked here only to fail fast, before the
+#      fan-out; _rnahybrid_worker.py resolves it again per call -----#
 def ensure_dependencies():
     which_required("RNAhybrid", "rnahybrid")
     return which_required("parallel")
@@ -227,6 +226,11 @@ def build_job_spec_tsv(query_paths_by_name, dist_map, chunks, tsv_path):
     return tsv_path
 
 
+# GNU Parallel's default runs every remaining job after one fails, and the arm's output is
+# discarded on any failure, so stop at the first.
+HALT_ON_FIRST_FAILURE = ("--halt", "now,fail=1")
+
+
 #----- GNU Parallel command (uncalibrated): worker per (query × chunk); paths travel as {n} args / env, never argv0 -----#
 def build_parallel_command_broadcast(query, chunk_paths, species, optional_args, threads,
                                      max_target_length, parallel_executable, worker_executable):
@@ -239,7 +243,7 @@ def build_parallel_command_broadcast(query, chunk_paths, species, optional_args,
         "--", *optional_args,
     ])
     command = [
-        parallel_executable, f"-j{max(1, threads)}",
+        parallel_executable, f"-j{max(1, threads)}", *HALT_ON_FIRST_FAILURE,
         worker_call,
         ":::", str(worker_executable),
         ":::", str(query),
@@ -262,7 +266,7 @@ def build_parallel_command_calibrated(spec_path, optional_args, threads, max_tar
         "--", *optional_args,
     ])
     command = [
-        parallel_executable, f"-j{max(1, threads)}",
+        parallel_executable, f"-j{max(1, threads)}", *HALT_ON_FIRST_FAILURE,
         "--colsep", "\\t",
         worker_call,
         ":::", str(worker_executable),

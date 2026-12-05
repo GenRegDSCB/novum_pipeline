@@ -7,10 +7,9 @@ from tidy_intarna import OUTPUT_COLUMNS as INTARNA_TIDY_COLUMNS
 from tidy_rnahybrid import OUTPUT_COLUMNS as RNAHYBRID_TIDY_COLUMNS
 
 
-# Columns both arms already carry, taken once from the RNAhybrid side and dropped from IntaRNA
-# before the merge. The four annotation columns come from annotate.py on both arms (imported,
-# so adding one there cannot leave a _x/_y pair here); Gene_length does NOT — IntaRNA's comes
-# from the target FASTA, RNAhybrid's from its own output column 2.
+# Columns both arms carry, taken once from RNAhybrid and dropped from IntaRNA before the merge.
+# Gene_length is not from annotate.py: IntaRNA's comes from the target FASTA, RNAhybrid's from
+# its own output column 2.
 SHARED_ANNOTATION = [*ANNOTATION_COLUMNS, "Gene_length"]
 
 

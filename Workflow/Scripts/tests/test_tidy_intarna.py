@@ -1,4 +1,3 @@
-from __future__ import annotations
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # Workflow/Scripts
@@ -86,10 +85,8 @@ def test_cap_keeps_the_n_best_by_e_hybrid_per_pair(tmp_path):
 
 
 def test_gate_and_rank_use_the_same_field(tmp_path):
-    # Gating on E_hybrid and ranking by E_hybrid makes order inconsequential: rows
-    # passing the gate always sort ahead of failing rows. This case pins that ranking
-    # has not reverted to total E; if it had, the row failing the gate (E_hybrid=-10.0,
-    # total E=-10.0) would rank first and head(1) would return empty instead of [-20.0].
+    # Pins ranking on E_hybrid, not total E: under total E the gate-failing row would rank
+    # first and head(1) would return empty instead of [-20.0].
     rows = [
         _row("g1", "m1", -10.0, ed1=0.0,  start1=10),     # total E -10.0, fails the gate
         _row("g1", "m1", -20.0, ed1=15.0, start1=100),    # total E  -5.0, passes the gate
@@ -177,13 +174,9 @@ def test_cap_is_global_not_per_chunk(tiny_chunks, tmp_path):
 
 
 def test_the_cap_bounds_what_the_loop_accumulates(tiny_chunks, tmp_path, monkeypatch):
-    # The memory failure batching alone does not prevent: the gate is the only filter that
-    # runs inside the loop, so with the floors null every gated row is held until the
-    # concat. Measured on the shipped panel that is 16.6M rows (36% of the file), not the
-    # 285k that reach the output — the cap is what makes the output small, and it used to
-    # run only after everything had accumulated. Hoisting it into the loop bounds the
-    # accumulation at cap x pairs per batch. The assertion is on rows reaching the concat
-    # because that is the peak this rule was OOM-killed at.
+    # Without the in-loop cap every gated row is held until the concat: 16.6M rows on the
+    # shipped panel, not the 285k that reach the output. The rule was OOM-killed at that peak,
+    # so the assertion is on rows reaching the concat.
     rows = [_row("g1", "m1", e, start1=10 * i) for i, e in enumerate([-15.0, -30.0, -20.0,
                                                                      -25.0, -18.0, -22.0,
                                                                      -17.0, -19.0])]
@@ -203,21 +196,16 @@ def test_the_cap_bounds_what_the_loop_accumulates(tiny_chunks, tmp_path, monkeyp
 
 
 def test_the_cap_counts_per_pair_not_per_gene(tiny_chunks, tmp_path):
-    # One gene, two miRNAs, both inside the same batch. The cap is per PAIR, so both rows
-    # are each their pair's only hit and both must survive. A pre-cap grouping by Gene
-    # alone would keep just the stronger, and the global cap would then never see m1 at
-    # all — a pair silently lost inside the loop, which no amount of global capping undoes.
+    # One gene, two miRNAs in one batch: the cap is per PAIR, so both survive. A pre-cap by
+    # Gene alone would silently drop m1 inside the loop.
     rows = [_row("g1", "m1", -20.0, start1=10), _row("g1", "m2", -25.0, start1=20)]
     df = _run(tmp_path, rows, max_suboptimal_hits=1)
     assert sorted(df["miRNA"]) == ["m1", "m2"]
 
 
 def test_ties_across_batches_keep_the_first_in_file_order(tiny_chunks, tmp_path):
-    # Pre-capping per batch reorders each batch by E_hybrid. Tied rows must still resolve
-    # the way the un-batched file would resolve them — first occurrence wins — or the cap
-    # silently picks a different representative site for the pair.
-    # The weaker row leads each batch, so the pre-cap's sort reorders both of them before
-    # the tie between start1 20 and 40 is ever compared.
+    # The per-batch pre-cap sorts by E_hybrid; ties must still go to the first row in file
+    # order, as un-batched. The weaker row leads each batch, so the sort runs before the tie.
     rows = [_row("g1", "m1", -15.0, start1=10), _row("g1", "m1", -20.0, start1=20),
             _row("g1", "m1", -16.0, start1=30), _row("g1", "m1", -20.0, start1=40)]
     df = _run(tmp_path, rows, max_suboptimal_hits=1)

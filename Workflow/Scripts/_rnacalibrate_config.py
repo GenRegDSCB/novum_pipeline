@@ -2,17 +2,14 @@
 
 Stdlib only: the Snakefile imports it into the driver env, which ships none of the arms'
 scientific deps. `rnacalibrate.py` and `rnahybrid.py` import it too.
-
-Mirrors `_intarna_config.py`: lettered helpers, fatals first, then warnings concatenated.
 """
 
 import bisect
 import math
 
-# An anchor is a cell centre AND a fit point; they separate here. Above 1500 nt fits are
-# unreliable even when they converge (theta non-monotone, residuals 5.2% -> 17.3%, -nan at
-# 2100/3000/6000), so higher anchors are declared but extrapolated. Measured property of
-# this binary, not a preference — hence a constant, not a config key.
+# An anchor is a cell centre AND a fit point; they separate here. Above 1500 nt this binary's
+# fits are unreliable even when they converge (theta non-monotone, residuals 5.2% -> 17.3%,
+# -nan at 2100/3000/6000), so higher anchors are declared but extrapolated.
 FIT_CEILING_NT = 1500
 
 # Seven cells, six fits. 900 is off-geometric on purpose: 735-1162 is the densest cell.

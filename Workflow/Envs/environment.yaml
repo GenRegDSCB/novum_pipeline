@@ -4,5 +4,5 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
-  - python=3.11.15
-  - snakemake=9.17.2
+  - python=3.14.10
+  - snakemake=9.27.2

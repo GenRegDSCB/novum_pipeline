@@ -1,10 +1,7 @@
 """IntaRNA config schema: defaults, seed derivation, and DAG-build-time validation.
 
-Imported by BOTH `intarna.py` (inside the IntaRNA conda env) and the Snakefile (at
-DAG-build time, in the driver env). That second consumer is why this module must stay
-**dependency-free** — stdlib only: the driver env ships none of the arms' scientific
-dependencies. Keeping it separate from `intarna.py` also means the driver never imports
-a script that ends in `run_from_snakemake(snakemake)`.
+Stdlib only: the Snakefile imports it at DAG-build time in the driver env, which ships none of the
+arms' dependencies. Kept apart from `intarna.py`, which ends in `run_from_snakemake(snakemake)`.
 """
 
 INTARNA_ENERGY_SETS = ("Turner99", "Turner04", "Andronescu07")
@@ -148,7 +145,6 @@ def _energy_comparability_warnings(cfg, rnahybrid_max_hybrid_energy):
 
 # The accessibility window/span knobs, in Config/config.yaml order. Single source of the
 # key→flag mapping: intarna.py emits from it, the conflict check below quotes from it.
-# Spelled out rather than derived from a "q"/"t" rule so `grep -r qAccW` still finds it.
 ACCESSIBILITY_WINDOW_FLAGS = (
     ("window", "--accW"),
     ("max_bp_span", "--accL"),
@@ -160,7 +156,7 @@ ACCESSIBILITY_WINDOW_FLAGS = (
 
 # Each shared accessibility key paired with the per-side counterparts that override it.
 # Measured on 3.4.1: a shared value beside a DIFFERING per-side one aborts the run; equal
-# values are fine. UI/src/data.js mirrors this table; a test asserts they agree.
+# values are fine. UI/src/checks.js mirrors this table; UI/tests/test_js_mirrors.py asserts they agree.
 ACCESSIBILITY_WINDOW_CONFLICTS = (
     ("window", "query_window"),
     ("window", "target_window"),
@@ -207,6 +203,16 @@ def _reject_seed_wider_than_helix(model, helix, derived_seed, seed_str):
             f"fit inside one helix. Raise intarna.helix.max_bp to at least "
             f"{derived_seed['length']}, or shorten the top-level seed."
         )
+
+
+#----- IntaRNA 3.4 refuses mode S with no seed (exit 1), and model B with any mode but H (exit 255) -----#
+def _reject_unsupported_mode(cfg, model, derived_seed):
+    mode = opt(cfg, "prediction_mode", "H")
+    if mode == "S" and derived_seed is None:
+        raise ValueError("intarna.prediction_mode: S needs a seed. Set the top-level seed, "
+                         "or choose prediction_mode H or M.")
+    if model == "B" and mode != "H":
+        raise ValueError(f"intarna.model: B runs only with intarna.prediction_mode: H, got {mode!r}.")
 
 
 #----- (c) The --helix* flags are emitted unconditionally because IntaRNA ignores them cleanly under any model but B; report the mismatch instead of withholding them -----#
@@ -278,8 +284,7 @@ def _inert_accessibility_floor_warnings(cfg, accessibility_on):
 
 
 #----- DAG-build-time validation: raises on a config IntaRNA would die on, returns advisory warnings.
-#      Each check is a lettered helper above — (a)/(b)/(f) raise, (c)/(d)/(e)/(g)/(h) return warnings — so
-#      adding one means writing a helper and a line here, never growing this body -----#
+#      Each check is a lettered helper above: (a)/(b)/(f) raise, (c)/(d)/(e)/(g)/(h) warn -----#
 def validate_intarna_config(cfg, seed_str, rnahybrid_max_hybrid_energy=None,
                             max_suboptimal_hits=None, accessibility_on=False):
     cfg = cfg or {}
@@ -293,6 +298,7 @@ def validate_intarna_config(cfg, seed_str, rnahybrid_max_hybrid_energy=None,
     # The only validation of the top-level seed string, so it must run for every model.
     derived_seed = derive_seed_from_string(seed_str)
     _reject_seed_wider_than_helix(model, helix, derived_seed, seed_str)
+    _reject_unsupported_mode(cfg, model, derived_seed)
 
     return (
         _energy_comparability_warnings(cfg, rnahybrid_max_hybrid_energy)

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -85,6 +83,30 @@ def test_a_config_without_writable_blocks_fails_before_any_download():
             assert "queries:" in str(e.code)
         else:
             raise AssertionError("run() went ahead with an unwritable config")
+
+
+def test_nothing_resolved_leaves_the_config_unchanged():
+    # An NCBI outage or a rejected API key fails every lookup. Writing the empty result
+    # used to blank queries:/targets: and lose the samples already listed there.
+    d = Path(tempfile.mkdtemp())
+    config = d / "config.yaml"
+    before = "queries:\n  old: Data/Raw/RNAs/old.fa\ntargets:\n  old: Data/Raw/genomes/old.fna\n"
+    config.write_text(before)
+    (d / "miRNAs").mkdir()
+    (d / "miRNAs" / "mature.fa").write_text(">hsa-miR-1\nUGGAAUGUAAAGAAGUAUGUAU\n")
+    with mock.patch.object(prepare_inputs, "session_from_env", return_value=(None, 0)), \
+            mock.patch.object(prepare_inputs, "resolve_assemblies",
+                              return_value=({"ecoli": None}, {"ecoli"})):
+        try:
+            prepare_inputs.run(inline=["ecoli:hsa-miR-1"], config=str(config),
+                               rnas_dir=str(d / "RNAs"), genomes_dir=str(d / "genomes"),
+                               mirnas_dir=str(d / "miRNAs"), report=str(d / "report.tsv"))
+        except SystemExit as e:
+            assert "left unchanged" in str(e.code)   # a message exits with status 1
+        else:
+            raise AssertionError("run() reported success with nothing resolved")
+    assert config.read_text() == before
+    assert "lookup_error" in (d / "report.tsv").read_text()
 
 
 def test_failed_accession_pin_is_labelled_bad_accession():

@@ -1,6 +1,5 @@
 """prepare_inputs.py — bootstrap pipeline inputs from (taxon, miRNA) pairs:
 resolve+download genomes, build miRNA query FASTAs, write Config/config.yaml."""
-from __future__ import annotations
 
 import argparse
 from collections import Counter
@@ -149,7 +148,7 @@ def run(pairs_path=None, inline=None, config=DEFAULT_CONFIG,
             print(f"  {k}: {v}")
         print("  (names assume rna_from_genomic is available; an assembly "
               "without it lands as *_cds_from_genomic.fna)")
-    else:
+    elif queries:   # writing none would empty both blocks and drop the samples already there
         for taxon in queries:
             write_query_fasta(taxon, mirna_resolved[taxon], rnas_dir)
         update_path_blocks(config, queries, targets)
@@ -165,6 +164,8 @@ def run(pairs_path=None, inline=None, config=DEFAULT_CONFIG,
         _write_report(report, groups, genome_paths, hits_by_taxon, per_mirna, rna_status,
                       lookup_errors)
         print(f"Report → {report}")
+        if not queries:
+            raise SystemExit(f"No taxon resolved, so {config} was left unchanged.")
 
 
 #----- CLI entry point: parse args, run, surface miRBase outages without a traceback -----#

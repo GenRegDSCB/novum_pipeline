@@ -1,4 +1,3 @@
-from __future__ import annotations
 import json
 import sys
 from pathlib import Path
@@ -53,10 +52,8 @@ def _record(name, length):
 # --- the cross-module contract: both arms must bin a gene into the SAME cell ---
 
 def test_record_length_agrees_with_the_length_rnacalibrate_bins_on(tmp_path):
-    # rnahybrid measures a record from its raw lines, rnacalibrate from the joined sequence
-    # of _common.iter_fasta_records. A gene chunked into a cell rnacalibrate never fitted
-    # surfaces an hour into the arm as "No calibration entry", so pin the two together on
-    # the shapes that could separate them: wrapping, blank lines, and CRLF.
+    # rnahybrid measures a record from its raw lines, rnacalibrate from the joined sequence; a
+    # mismatch fails an hour in as "No calibration entry". Pinned on wrapping, blank lines, CRLF.
     fasta = tmp_path / "t.fna"
     fasta.write_text(">wrapped\nAAAA\nCCC\n\n>crlf\r\nGGGGG\r\n>plain\nUU\n")
 
@@ -233,11 +230,15 @@ def _run(tmp_path, **kwargs):
                             max_target_length=50000, **kwargs)
     return output
 
+#----- The shell template GNU Parallel fills in: the argument just before the first ::: -----#
+def _worker_call(command):
+    return command[command.index(":::") - 1]
+
 def test_calibrated_run_needs_neither_species_nor_distribution(tmp_path, dispatched):
     output = _run(tmp_path, species=None, distribution=None,
                   distribution_file=_write_calibration(tmp_path, LADDERED))
     [(command, spec)] = dispatched
-    worker_call = command[command.index("--colsep") + 2]
+    worker_call = _worker_call(command)
     assert "--species" not in worker_call and " -d " not in worker_call
     assert spec.split("\t")[1] == "2.550000,0.253200"      # the 76 cell's own xi/theta
     assert output.read_text() == "hit\n"
@@ -245,14 +246,26 @@ def test_calibrated_run_needs_neither_species_nor_distribution(tmp_path, dispatc
 def test_broadcast_run_still_takes_species_when_distribution_is_none(tmp_path, dispatched):
     _run(tmp_path, species="3utr_human", distribution=None)
     [(command, _spec)] = dispatched
-    assert command[-2:] == [":::", "3utr_human"] and "--species {4}" in command[2]
+    assert command[-2:] == [":::", "3utr_human"] and "--species {4}" in _worker_call(command)
 
 def test_broadcast_run_still_takes_distribution_when_species_is_none(tmp_path, dispatched):
     _run(tmp_path, species=None, distribution="1.0,0.5")
     [(command, _spec)] = dispatched
-    assert "--species" not in command[2] and "-d 1.0,0.5" in command[2]
+    worker_call = _worker_call(command)
+    assert "--species" not in worker_call and "-d 1.0,0.5" in worker_call
 
 def test_broadcast_run_rejects_neither_species_nor_distribution(tmp_path, dispatched):
     with pytest.raises(ValueError, match="species"):
         _run(tmp_path, species=None, distribution=None)
     assert dispatched == []
+
+def test_both_dispatch_paths_stop_at_the_first_failed_job(tmp_path, dispatched):
+    # Parallel's default runs every other (miRNA x chunk) job after one fails, e.g. on
+    # "target too long", and the arm then discards all of that output anyway.
+    _run(tmp_path, species="3utr_human", distribution=None)
+    _run(tmp_path, species=None, distribution=None,
+         distribution_file=_write_calibration(tmp_path, LADDERED))
+    [(broadcast, _), (calibrated, _)] = dispatched
+    for command in (broadcast, calibrated):
+        halt = command.index("--halt")
+        assert command[halt + 1] == "now,fail=1" and halt < command.index(":::")

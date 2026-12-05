@@ -45,10 +45,9 @@ def tidy_rnahybrid(input_path, output_path):
         bad = df.loc[df["Gene_length"] <= 0, "Gene"].tolist()
         raise ValueError(f"Non-positive Gene_length in RNAhybrid output for: {bad}")
 
-    # RNAhybrid reports the first column of its alignment window — an unpaired 5' dangling
-    # target nucleotide in ~99.9% of hits — while IntaRNA's start1 is the first PAIRED base.
-    # Advance past the overhang so both arms anchor alike; comparing them raw made
-    # intersect.py's Site_offset_nt read a systematic +1 nt on genuinely identical sites.
+    # RNAhybrid reports its alignment window's first column, an unpaired 5' target overhang in
+    # ~99.9% of hits; IntaRNA's start1 is the first PAIRED base. Skip the overhang, or
+    # intersect.py's Site_offset_nt reads +1 nt on identical sites.
     overhang = [
         _overhang_before_first_pair(u, m)
         for u, m in zip(df["Target_unmatches"], df["Target_matches"])

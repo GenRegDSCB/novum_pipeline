@@ -1,4 +1,3 @@
-from __future__ import annotations
 import json
 import math
 import os
@@ -557,10 +556,8 @@ def test_resolve_strata_extrapolates_a_rejected_cell_off_the_curve():
     assert top["length_arg"] is None     # nothing was invoked for this cell
 
 def test_extrapolated_xi_is_the_survivors_weighted_median():
-    # The fixture above gives every anchor the same xi, so it cannot tell the weighted
-    # median from any other summary. Here the five xi are distinct and anchor 600 carries
-    # 40x the weight: 2.60 is its value, and no unweighted median (2.65), mean (2.69),
-    # weighted mean (2.610), first survivor (2.90) or last (2.50) lands on it.
+    # Five distinct xi, anchor 600 weighted 40x: only the weighted median lands on its 2.60
+    # (unweighted median 2.65, mean 2.69, weighted mean 2.610).
     xis = {76: 2.90, 150: 2.80, 300: 2.65, 600: 2.60, 900: 2.50}
     entries = [_entry(a, _on_curve(a), sample_size=400 if a == 600 else 10, xi=xis[a])
                for a in (76, 150, 300, 600, 900)]

@@ -35,7 +35,6 @@ def _correct_group(energy, length):
     # Rank inside the hit's own length bin, then read that rank off the reference bin.
     # Monotone within any single gene (one length, one bin), so the per-pair cap and
     # intersect.py's per-(miRNA, Gene) best-hit choice are provably unaffected.
-    # np.quantile takes the reference unsorted — it computes order statistics itself.
     percentile = pd.Series(energy).groupby(binned).rank(pct=True, method="average")
     return np.quantile(reference, percentile.to_numpy())
 

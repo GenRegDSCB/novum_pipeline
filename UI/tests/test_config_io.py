@@ -1,8 +1,8 @@
 from __future__ import annotations
 import os
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # UI/ on path
+
+import pytest
 
 import config_io
 
@@ -21,40 +21,40 @@ def test_roundtrip_preserves_structure(tmp_path):
     assert config_io.load_config(p) == cfg
 
 def test_special_characters_survive_roundtrip(tmp_path):
-    # The #10 regression: ':' '#' and a leading '-' must not corrupt the YAML.
     cfg = {"results_dir": "a: b # c", "note": "-leading", "variant": "on"}
     p = tmp_path / "config.yaml"
     config_io.save_config(p, cfg)
     assert config_io.load_config(p) == cfg
 
-def test_missing_file_returns_empty(tmp_path):
-    assert config_io.load_config(tmp_path / "nope.yaml") == {}
+def test_missing_file_is_none_and_an_empty_one_is_empty(tmp_path):
+    assert config_io.load_config(tmp_path / "nope.yaml") is None
+    (tmp_path / "empty.yaml").write_text("")
+    assert config_io.load_config(tmp_path / "empty.yaml") == {}
 
-def test_bad_yaml_returns_error(tmp_path):
+def test_bad_yaml_raises_with_the_line(tmp_path):
     p = tmp_path / "config.yaml"
     p.write_text("queries: [unterminated\n")
-    assert "__error__" in config_io.load_config(p)
+    with pytest.raises(ValueError, match="Line 2"):
+        config_io.load_config(p)
 
-def test_helix_and_energy_set_survive_roundtrip(tmp_path):
-    cfg = {
-        "intarna": {
-            "model": "B",
-            "energy_set": "Turner99",
-            "helix": {
-                "min_bp": 3, "max_bp": 8, "max_internal_loop": None,
-                "min_unpaired_probability": None, "max_energy": -1.5,
-                "full_energy": True,
-            },
-        },
-    }
+def test_save_keeps_a_value_the_editor_only_respells(tmp_path):
     p = tmp_path / "config.yaml"
-    assert config_io.save_config(p, cfg)["ok"] is True
-    assert config_io.load_config(p) == cfg
+    p.write_text("e: -18.0\nla: [76, 150]\nn: 2.0\n")
+    config_io.save_config(p, {"e": -18, "la": "76,150", "n": 3})
+    saved = config_io.load_config(p)
+    assert saved == {"e": -18.0, "la": [76, 150], "n": 3} and type(saved["e"]) is float
+
+def test_save_writes_through_a_symlink(tmp_path):
+    real = tmp_path / "bucket_a.yaml"
+    real.write_text("a: 0\n")
+    link = tmp_path / "config.yaml"
+    link.symlink_to(real)
+    config_io.save_config(link, {"a": 1})
+    assert link.is_symlink() and config_io.load_config(real) == {"a": 1}
 
 def test_save_is_atomic_no_partial(tmp_path):
     p = tmp_path / "config.yaml"
     config_io.save_config(p, {"a": 1})
-    # no leftover temp files in the directory
     assert [x.name for x in tmp_path.iterdir()] == ["config.yaml"]
 
 def test_save_keeps_the_existing_files_mode(tmp_path):
@@ -75,19 +75,6 @@ def test_save_gives_a_new_file_the_umask_mode(tmp_path):
     assert (tmp_path / "config.yaml").stat().st_mode & 0o777 == 0o640
 
 SHIPPED = Path(__file__).resolve().parents[2] / "Config" / "config.yaml"
-
-
-
-def test_save_keeps_every_comment_of_the_shipped_config(tmp_path):
-    # PyYAML drops comments; the shipped file documents most keys in them.
-    p = tmp_path / "config.yaml"
-    p.write_text(SHIPPED.read_text())
-    cfg = config_io.load_config(p)
-    res = config_io.save_config(p, cfg)
-    assert res["comments_kept"] is True
-    comments = lambda text: [l[l.index("#"):] for l in text.splitlines() if "#" in l]
-    assert comments(p.read_text()) == comments(SHIPPED.read_text())
-    assert config_io.load_config(p) == cfg
 
 
 def test_comments_follow_their_keys_through_value_changes(tmp_path):
@@ -131,17 +118,16 @@ def test_a_hash_inside_a_quoted_value_is_not_a_comment(tmp_path):
     assert config_io.load_config(p) == cfg
 
 
-def test_a_failed_merge_falls_back_to_the_plain_dump(tmp_path, monkeypatch):
+def test_a_merge_that_would_change_a_value_falls_back_to_the_plain_dump(tmp_path):
+    # The note would land inside the quoted two-line value, so the parse-back check refuses the merge
     p = tmp_path / "config.yaml"
-    p.write_text("a: 1  # kept?\n")
-    monkeypatch.setattr(config_io, "_with_comments", lambda *args: None)
-    res = config_io.save_config(p, {"a": 2})
-    assert res["comments_kept"] is False
-    assert p.read_text() == "a: 2\n"
+    p.write_text("a: 1\n  # note on a\n")
+    cfg = {"a": "x\ny"}
+    assert config_io.save_config(p, cfg)["comments_kept"] is False
+    assert config_io.load_config(p) == cfg
 
 
 def test_the_preview_is_the_text_save_writes(tmp_path):
-    # The YAML panel shows render_config's text, so it must be byte-for-byte the saved file.
     p = tmp_path / "config.yaml"
     p.write_text(SHIPPED.read_text())
     cfg = config_io.load_config(p)

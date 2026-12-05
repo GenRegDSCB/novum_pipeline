@@ -1,10 +1,10 @@
-from __future__ import annotations
-
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import tempfile
 from pathlib import Path
+
+import yaml
 
 from config_writer import replace_block, update_path_blocks
 
@@ -115,6 +115,16 @@ def test_update_path_blocks_keeps_the_configs_mode():
         assert config.stat().st_mode & 0o777 == mode
         assert "  b: b.fna" in config.read_text().splitlines()
     assert [p.name for p in d.iterdir()] == ["config.yaml"]   # no temp left behind
+
+
+def test_names_yaml_would_misread_are_quoted_and_round_trip():
+    # NCBI brackets many gut bacteria ([Ruminococcus] gnavus); unquoted, a leading [ or '
+    # made the whole config unparseable. Plain names must stay unquoted.
+    names = ["[ruminococcus]_gnavus", "'nostoc_azollae'_0708", "escherichia_coli"]
+    queries = {n: f"Data/Raw/RNAs/{n}.fa" for n in names}
+    lines = replace_block(["queries:", "threads: 1"], "queries", queries)
+    assert yaml.safe_load("\n".join(lines))["queries"] == queries
+    assert "  escherichia_coli: Data/Raw/RNAs/escherichia_coli.fa" in lines
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

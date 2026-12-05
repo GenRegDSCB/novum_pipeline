@@ -4,5 +4,5 @@ channels:
   - bioconda
   - nodefaults
 dependencies:
-  - python=3.11.17
+  - python=3.13.16
   - intarna=3.4.1

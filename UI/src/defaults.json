@@ -1,0 +1,79 @@
+{
+  "threads": 1,
+  "max_suboptimal_hits": null,
+  "seed": null,
+  "rnacalibrate": {
+    "calibration_variant": "both",
+    "k": 10000,
+    "max_target_length": 50000,
+    "randomize_targets": false,
+    "rng_seed": null,
+    "length_anchors": null
+  },
+  "rnahybrid": {
+    "species": "3utr_human",
+    "max_hybrid_energy": null,
+    "max_internal_loop": null,
+    "max_bulge_loop": null,
+    "pvalue_threshold": null,
+    "distribution": null
+  },
+  "intarna": {
+    "accessibility_variant": "both",
+    "prediction_mode": "H",
+    "model": "X",
+    "energy_set": "Turner04",
+    "max_hybrid_energy": null,
+    "min_target_unpaired_probability": null,
+    "min_query_unpaired_probability": null,
+    "accessibility_search_depth": null,
+    "max_interaction_length": null,
+    "max_loop_size": null,
+    "helix": {
+      "min_bp": null,
+      "max_bp": null,
+      "max_internal_loop": null,
+      "min_unpaired_probability": null,
+      "max_energy": null,
+      "full_energy": false
+    },
+    "seed": {
+      "max_energy": null,
+      "max_hybrid_energy": null,
+      "min_unpaired_probability": null,
+      "forbid_gu": false,
+      "forbid_gu_at_ends": false,
+      "target_range": null,
+      "max_unpaired_bases": null,
+      "report_best_only": false
+    },
+    "accessibility": {
+      "window": null,
+      "max_bp_span": null,
+      "query_window": null,
+      "query_max_bp_span": null,
+      "target_window": null,
+      "target_max_bp_span": null,
+      "forbid_lonely_pairs": false,
+      "forbid_gu_at_ends": false
+    },
+    "output": {
+      "max_delta_energy": null,
+      "overlap": "B",
+      "min_unpaired_probability": null,
+      "forbid_lonely_pairs": false,
+      "forbid_gu_at_ends": false,
+      "columns": "id1,id2,start1,end1,start2,end2,subseqDP,hybridDP,E,E_hybrid,ED1,ED2,Pu1,Pu2,seedStart1,seedEnd1,seedE,seedStart2,seedEnd2"
+    }
+  },
+  "plots": {
+    "type": null,
+    "basesize": 12,
+    "pvalue_threshold": null,
+    "per_mirna_top_n": 12,
+    "locus": [],
+    "gene": [],
+    "protein": []
+  },
+  "results_dir": "Data/Results/"
+}

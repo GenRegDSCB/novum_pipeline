@@ -20,7 +20,6 @@ Environment:
   NCBI_API_KEY     Optional. Raises rate limit from ~3 to ~10 req/s.
   NCBI_API_EMAIL   Optional. Appended to the User-Agent header (NCBI etiquette).
 """
-from __future__ import annotations
 
 import gzip
 import os
@@ -115,20 +114,24 @@ def _resolve_one(name: str, session: requests.Session) -> tuple[str, str] | None
 
     def reports_for(params):
         r = session.get(base, params=params, timeout=30)
-        return r.json().get("reports", []) if r.status_code == 200 else None
+        # No match is a 200 with no reports, or a 404 for a name NCBI cannot route (a "/").
+        # Any other status, such as 400 for a bad API key, is an error, never "no such genome"
+        if r.status_code == 404:
+            return []
+        r.raise_for_status()
+        return r.json().get("reports", [])
 
     if pinned:
         # No fallback by design: a typo must fail closed rather than resolve to
         # some other assembly and be written into the pinned output tree.
-        return select_best(reports_for({}) or [])
+        return select_best(reports_for({}))
     # Tier 1: a designated reference assembly (clean filter, one row).
     rep = reports_for({"filters.reference_only": "true",
                        "filters.assembly_source": "refseq", "page_size": "1"})
     if rep:
         return select_best(rep)
     # Tier 2: no reference — rank a page of RefSeq candidates client-side.
-    rep = reports_for({"filters.assembly_source": "refseq", "page_size": "50"})
-    return select_best(rep) if rep is not None else None
+    return select_best(reports_for({"filters.assembly_source": "refseq", "page_size": "50"}))
 
 
 #----- Resolves each taxon to (accession, assembly_name); returns the hits and which lookups errored -----#

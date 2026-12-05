@@ -9,9 +9,9 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data-prep"))
-from config_writer import atomic_write  # noqa: E402  stdlib-only
+from config_writer import YAML_DUMP_OPTIONS, atomic_write  # noqa: E402  stdlib + PyYAML, like this module
 
-# libyaml's C parser is ~12x faster on this config; the pure-Python classes are a fallback.
+# libyaml's C parser is ~12x faster on this config
 try:
     from yaml import CSafeLoader as _Loader, CSafeDumper as _Dumper
 except ImportError:                                  # pragma: no cover - env without libyaml
@@ -21,26 +21,48 @@ except ImportError:                                  # pragma: no cover - env wi
 _KEY_LINE = re.compile(r"""^( *)('(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[^\s#'"\-?][^:#]*?):(?=\s|$)""")
 
 
-#----- Parse the on-disk config into a plain dict; never raises to the UI -----#
+#----- The on-disk config as a dict, None if the file is missing; ValueError with a plain message otherwise -----#
 def load_config(path):
     p = Path(path)
+    if not p.exists():
+        return None
     try:
-        text = p.read_text()
-    except OSError:
-        return {}
-    try:
-        data = yaml.load(text, Loader=_Loader)
+        data = yaml.load(p.read_text(), Loader=_Loader)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Cannot read {p}: {exc}") from None
     except yaml.YAMLError as exc:
-        return {"__error__": str(exc)}
-    return data if isinstance(data, dict) else {}
+        mark = getattr(exc, "problem_mark", None)
+        where = f"Line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
+        raise ValueError(f"{p.parent.name}/{p.name} is not valid YAML. {where}{getattr(exc, 'problem', None) or exc}.") from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{p.parent.name}/{p.name} must be a mapping of keys at the top level.")
+    return data
+
+
+#----- `new`, keeping each old value it only respells (the page's JSON turns -18.0 into -18; the form
+#      edits a list ladder as text). Snakemake compares params by repr, so a respelling reruns jobs -----#
+def _keep_spelling(new, old):
+    if isinstance(new, dict) and isinstance(old, dict):
+        return {k: _keep_spelling(v, old[k]) if k in old else v for k, v in new.items()}
+    if isinstance(old, float) and type(new) is int and old == new:
+        return old
+    if isinstance(old, list) and isinstance(new, str) and ",".join(map(str, old)) == new:
+        return old
+    return new
 
 
 #----- The text Save writes, and whether the old file's comments were kept -----#
 def render_config(path, config):
     p = Path(path)
-    text = yaml.dump(config, Dumper=_Dumper, sort_keys=False, width=1_000_000,
-                     default_flow_style=False, allow_unicode=True)
     old = p.read_text() if p.is_file() else ""
+    try:
+        config = _keep_spelling(config, yaml.load(old, Loader=_Loader))
+    except yaml.YAMLError:
+        pass
+    text = yaml.dump(config, Dumper=_Dumper, sort_keys=False, default_flow_style=False,
+                     **YAML_DUMP_OPTIONS)
     if "#" not in old:
         return text, True
     merged = _with_comments(text, old, config)
@@ -53,7 +75,7 @@ def save_config(path, config):
     text, comments_kept = render_config(p, config)
     p.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(p, text)
-    return {"ok": True, "path": str(p), "comments_kept": comments_kept}
+    return {"ok": True, "comments_kept": comments_kept}
 
 
 #----- The key path a key line opens, popping the stack of enclosing (indent, key) -----#

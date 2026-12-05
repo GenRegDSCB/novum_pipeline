@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #----- Snakemake plus every rule env, pre-built. amd64 only: RNAhybrid and libfaketime have no ARM build -----#
-FROM --platform=linux/amd64 condaforge/miniforge3:26.9.4-0@sha256:63d72eadf0ab73ee63bad8f5cfdfe1754530415b4aeba99e466e9a6f77ceec95 AS base
+FROM --platform=linux/amd64 condaforge/miniforge3:26.9.4-2@sha256:3a0d9b6b5d8b9059aca9b82ee7660b5f558b71fe764b94dea294549e88287bcf AS base
 RUN conda config --system --set channel_priority strict
 
 #----- locks: regenerate the linux-64 pin files with -----#
@@ -50,13 +50,18 @@ LABEL org.opencontainers.image.title="novum_pipeline" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-#----- test: pytest goes in before the code, so code-only changes reuse it. Never published -----#
+#----- test: pytest goes in before the code, so code-only changes reuse it. Never published. The scripts' -----#
+#----- tests run in the postprocess env, found by its pin copy: Snakemake's package holds its own to pandas <3 -----#
 FROM envs AS test
-RUN conda install -y -p /opt/snakemake pytest=9.1.1 && conda clean -afy
+RUN conda install -y -p /opt/snakemake pytest=9.2.0 && \
+    for pin in "$SNAKEMAKE_CONDA_PREFIX"/*_.pin.txt; do \
+        cmp -s "$pin" /opt/novum_pipeline/Workflow/Envs/postprocess.linux-64.pin.txt && ln -s "${pin%.pin.txt}" /opt/postprocess; \
+    done; \
+    test -L /opt/postprocess && conda install -y -q -p "$(readlink /opt/postprocess)" pytest=9.2.0 && conda clean -afy
 COPY --from=code / /
 COPY data-prep/tests/ /opt/novum_pipeline/data-prep/tests/
 COPY Workflow/Scripts/tests/ /opt/novum_pipeline/Workflow/Scripts/tests/
-ENTRYPOINT ["bash", "-c", "PATH=\"$PATH$(printf ':%s' \"$SNAKEMAKE_CONDA_PREFIX\"/*/bin)\" exec pytest -p no:cacheprovider /opt/novum_pipeline/data-prep/tests /opt/novum_pipeline/Workflow/Scripts/tests \"$@\"", "run-tests"]
+ENTRYPOINT ["bash", "-c", "PATH=\"$PATH$(printf ':%s' \"$SNAKEMAKE_CONDA_PREFIX\"/*/bin)\"; pytest -p no:cacheprovider /opt/novum_pipeline/data-prep/tests \"$@\"; s=$?; /opt/postprocess/bin/python -m pytest -p no:cacheprovider /opt/novum_pipeline/Workflow/Scripts/tests \"$@\" || s=1; exit $s", "run-tests"]
 
 #----- release: last, so a plain `docker build .` gives the published image -----#
 FROM runtime AS release

@@ -1,11 +1,6 @@
-"""The three enhance_* reports share one sectioning rule.
-
-A scoring column is rendered in its own block and therefore never echoed in the generic
-metadata header. Pinned across all three because the reports drifted once already: the
-consensus report showed IntaRNA's energies as plain metadata while the per-arm report gave
-them a block, and nobody chose that.
+"""The three enhance_* reports share one sectioning rule: a scoring column gets its own block and
+never repeats in the metadata header. Pinned across all three because the reports drifted once.
 """
-from __future__ import annotations
 import sys
 from pathlib import Path
 

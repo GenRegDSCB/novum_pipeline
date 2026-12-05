@@ -1,4 +1,3 @@
-from __future__ import annotations
 import sys
 from pathlib import Path
 
@@ -58,6 +57,19 @@ def test_validate_seed_helix_check_is_scoped_to_model_B():
 
 def test_validate_no_seed_cannot_conflict():
     assert validate({"model": "B", "helix": {"max_bp": 2}}, None) == []
+
+
+# --- mode/model pairs IntaRNA 3.4 refuses ---
+
+def test_validate_raises_on_seed_only_mode_without_a_seed():
+    with pytest.raises(ValueError, match="needs a seed"):
+        validate({"prediction_mode": "S"}, None)
+    assert validate({"prediction_mode": "S"}, "2,7") == []
+
+@pytest.mark.parametrize("mode", ["M", "S"])
+def test_validate_raises_on_model_B_without_heuristic_mode(mode):
+    with pytest.raises(ValueError, match="model: B"):
+        validate({"model": "B", "prediction_mode": mode}, "2,7")
 
 def test_validate_rejects_a_malformed_seed_under_every_model():
     # The seed string is only parsed here, so a bad one must fail at DAG build whatever

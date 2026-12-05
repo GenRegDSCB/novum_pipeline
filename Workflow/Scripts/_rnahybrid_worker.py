@@ -1,9 +1,6 @@
-"""Worker invoked by GNU Parallel: runs ONE RNAhybrid call and writes its output
-to a file derived from the input basenames — no shell redirection, so paths with
-spaces or shell metacharacters can never break the command line.
-
-The output directory is passed via the RNAHYBRID_OUT_DIR environment variable
-(never on the command line) so a spaced results path is not word-split by the shell."""
+"""Worker run by GNU Parallel: one RNAhybrid call, written to a file named from the input basenames.
+No shell redirection, and the output folder comes from RNAHYBRID_OUT_DIR, so spaces or shell
+metacharacters in paths never break the command line."""
 
 import argparse
 import os

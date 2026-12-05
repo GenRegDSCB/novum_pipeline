@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -494,9 +492,9 @@ def test_a_member_failing_mid_read_is_recorded_and_leaves_no_part():
 
 #----- _resolve_one: taxon-name search vs accession pin -----#
 
-class _ReportResp:
+class _ReportResp(_Resp):
     def __init__(self, payload, status_code=200):
-        self.status_code = status_code
+        super().__init__(status_code)
         self._payload = payload
 
     def json(self):
@@ -546,6 +544,21 @@ def test_resolve_assemblies_reports_which_lookups_errored():
     # which reads a dropped connection on a pinned line as a typo.
     hits, errored = resolve_assemblies(["escherichia coli", "GCF_000284435.1"],
                                        _BoomSession(), 0)
+    assert hits == {"escherichia coli": None, "GCF_000284435.1": None}
+    assert errored == {"escherichia coli", "GCF_000284435.1"}
+
+
+class _KeyRejectedSession:
+    """NCBI's live answer to an invalid NCBI_API_KEY: HTTP 400 on every lookup."""
+    def get(self, *a, **k):
+        return _ReportResp({"error": {"status": 500, "message": "API key invalid"}}, 400)
+
+
+def test_a_rejected_api_key_is_a_lookup_error_not_a_missing_genome():
+    # Read as "no reports", a bad key labelled every taxon no_assembly and every pin
+    # bad_accession, sending the user to hunt for typos that are not there.
+    hits, errored = resolve_assemblies(["escherichia coli", "GCF_000284435.1"],
+                                       _KeyRejectedSession(), 0)
     assert hits == {"escherichia coli": None, "GCF_000284435.1": None}
     assert errored == {"escherichia coli", "GCF_000284435.1"}
 
